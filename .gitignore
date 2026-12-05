@@ -1,6 +1,29 @@
+# Python
 __pycache__/
-*.pyc
-.venv
-.idea
-.vscode
-.DS_STORE
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local environment
+.env
+.env.*
