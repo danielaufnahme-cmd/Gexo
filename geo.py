@@ -1,6 +1,7 @@
 import sys
 from compiler.lexer import lex
-from compiler.parser import Parser, print_statement
+from compiler.parser import Parser
+from compiler.semantic import SemanticAnalyzer, SemanticError
 
 
 def compile_file(gnx_file):
@@ -10,9 +11,13 @@ def compile_file(gnx_file):
     lexer_output = lex(source)
 
     parser = Parser(lexer_output)
-
     program = parser.parse_program()
-    print_statement(program)
+
+    analyzer = SemanticAnalyzer()
+    analyzer.analyze(program)
+    print("Semantic check passed")
+    print(f"functions: {analyzer.functions}")
+    print(f"global variables: {analyzer.global_variables}")
 
 
 if __name__ == "__main__":
@@ -27,4 +32,7 @@ if __name__ == "__main__":
         sys.exit(1)
     except SyntaxError as error:
         print(f"Syntax error: {error}")
+        sys.exit(1)
+    except SemanticError as error:
+        print(f"Semantic error: {error}")
         sys.exit(1)

@@ -106,7 +106,7 @@ def lex(source):
                     word += source[i]
                 elif source[i] == ".":
                     if is_float:
-                        raise Exception(
+                        raise SyntaxError(
                             f"Second '.' in number at line {line}, column {column}"
                         )
                     is_float = True
@@ -118,7 +118,7 @@ def lex(source):
                 column += 1
 
             if word.endswith("."):
-                raise Exception(
+                raise SyntaxError(
                     f"Number ends with '.' at line {start_line}, column {start_column}"
                 )
 
@@ -157,7 +157,7 @@ def lex(source):
                 i += 1
 
             if not closed:
-                raise Exception(
+                raise SyntaxError(
                     f"Unterminated comment starting at line {comment_line}, "
                     f"column {comment_column}"
                 )
@@ -211,7 +211,7 @@ def lex(source):
                 column += 1
 
             if not closed:
-                raise Exception(
+                raise SyntaxError(
                     f"Unterminated string starting at line {start_line}, "
                     f"column {start_column}"
                 )
@@ -228,7 +228,7 @@ def lex(source):
             i += 1
 
         else:
-            raise Exception(
+            raise SyntaxError(
                 f"Unknown character {source[i]!r} at line {line}, column {column}"
             )
 
