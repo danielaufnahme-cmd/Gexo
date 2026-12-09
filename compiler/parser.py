@@ -15,6 +15,8 @@ try:
         UnaryOp,
         VariableDeclaration,
         While,
+        format_expression,
+        print_statement,
     )
 except ImportError:
     from ast_nodes import (
@@ -33,6 +35,8 @@ except ImportError:
         UnaryOp,
         VariableDeclaration,
         While,
+        format_expression,
+        print_statement,
     )
 
 
@@ -91,14 +95,6 @@ expected = [
 
 type_tokens = ["STRING_TYPE", "INT_TYPE", "FLOAT_TYPE", "BOOL_TYPE"]
 
-literal_to_type = {
-    "INTEGER": "INT_TYPE",
-    "FLOAT": "FLOAT_TYPE",
-    "STRING": "STRING_TYPE",
-    "TRUE": "BOOL_TYPE",
-    "FALSE": "BOOL_TYPE",
-}
-
 return_type_tokens = ["STRING_TYPE", "INT_TYPE", "FLOAT_TYPE", "BOOL_TYPE", "VOID_TYPE"]
 
 value_tokens = ["INTEGER", "FLOAT", "STRING", "TRUE", "FALSE"]
@@ -137,11 +133,6 @@ class Parser:
     def __init__(self, lexer_tokens):
         self.tokens = lexer_tokens
         self.position = 0
-        self.functions = {}
-        self.calls = []
-        self.current_function_return_type = None
-        self.global_variables = {}
-        self.local_variables = None
 
     def current_token(self):
         return self.tokens[self.position]
@@ -167,37 +158,6 @@ class Parser:
                 f"at line {token.line}, column {token.column}"
             )
 
-    def variable_exists(self, name):
-        if self.local_variables is not None and name in self.local_variables:
-            return True
-        if name in self.global_variables:
-            return True
-        return False
-
-    def check_function_calls(self):
-        for name, arguments, token in self.calls:
-            if name not in self.functions:
-                raise SyntaxError(
-                    f"Function '{name}' is not defined "
-                    f"at line {token.line}, column {token.column}"
-                )
-            parameter_types = self.functions[name]
-            if len(arguments) != len(parameter_types):
-                raise SyntaxError(
-                    f"Function '{name}' expects {len(parameter_types)} "
-                    f"argument(s), but got {len(arguments)} "
-                    f"at line {token.line}, column {token.column}"
-                )
-            for argument, expected_type in zip(arguments, parameter_types):
-                if isinstance(argument, Literal):
-                    actual_type = literal_to_type[argument.type]
-                    if actual_type != expected_type:
-                        raise SyntaxError(
-                            f"Function '{name}' expects {expected_type}, "
-                            f"but got {actual_type} "
-                            f"at line {token.line}, column {token.column}"
-                        )
-
     def parse_function_call(self):
         token = self.current_token()
         name = token.value
@@ -205,7 +165,6 @@ class Parser:
         self.expect("LPAREN")
         arguments = self.parse_function_arguments()
         self.expect("RPAREN")
-        self.calls.append((name, arguments, token))
         return FunctionCall(name, arguments, line=token.line, column=token.column)
 
     def parse_function_call_statement(self):
@@ -226,33 +185,14 @@ class Parser:
     def parse_return(self):
         return_token = self.current_token()
         self.expect("RETURN")
-        if self.current_function_return_type is None:
-            raise SyntaxError(
-                f"'return' outside of a function "
-                f"at line {return_token.line}, column {return_token.column}"
-            )
-        if self.current_function_return_type == "VOID_TYPE":
-            if self.current_token().type in ["SEMICOLON", "RBRACE", "EOF"]:
-                self.expect("SEMICOLON")
-                return Return(None, line=return_token.line, column=return_token.column)
-            raise SyntaxError(
-                f"A void function cannot return a value "
-                f"at line {return_token.line}, column {return_token.column}"
-            )
         value = None
         if self.current_token().type != "SEMICOLON":
             value = self.parse_expression()
-        if value is None:
-            raise SyntaxError(
-                f"A non-void function must return a value "
-                f"at line {return_token.line}, column {return_token.column}"
-            )
         self.expect("SEMICOLON")
         return Return(value, line=return_token.line, column=return_token.column)
 
     def parse_parameters(self):
         parameters = []
-        seen_names = []
         if self.current_token().type not in type_tokens:
             return parameters
         type_token = self.current_token()
@@ -265,7 +205,6 @@ class Parser:
             )
         name_token = self.current_token()
         self.expect("IDENTIFIER")
-        seen_names.append(name_token.value)
         parameters.append({"type": type_token.type, "name": name_token.value})
         while self.current_token().type == "COMMA":
             self.expect("COMMA")
@@ -279,63 +218,18 @@ class Parser:
                 )
             name_token = self.current_token()
             self.expect("IDENTIFIER")
-            if name_token.value in seen_names:
-                raise SyntaxError(
-                    f"Duplicate parameter '{name_token.value}' "
-                    f"at line {name_token.line}, column {name_token.column}"
-                )
-            seen_names.append(name_token.value)
             parameters.append({"type": type_token.type, "name": name_token.value})
         return parameters
 
-    def check_return_paths(self, body):
-        for statement in body:
-            if isinstance(statement, Return):
-                return True
-            elif isinstance(statement, If):
-                if (
-                    statement.else_body is not None
-                    and self.check_return_paths(statement.body)
-                    and self.check_return_paths(statement.else_body)
-                ):
-                    return True
-        return False
-
     def parse_function(self):
         return_type_token = self.current_token()
-        if self.local_variables is not None:
-            raise SyntaxError(
-                f"Nested functions are not allowed "
-                f"at line {return_type_token.line}, column {return_type_token.column}"
-            )
         self.expect(return_type_token.type)
         name_token = self.current_token()
         self.expect("IDENTIFIER")
         self.expect("LPAREN")
         parameters = self.parse_parameters()
         self.expect("RPAREN")
-        if name_token.value in self.functions:
-            raise SyntaxError(
-                f"Function '{name_token.value}' is already defined "
-                f"at line {name_token.line}, column {name_token.column}"
-            )
-        else:
-            parameter_types = []
-            for param in parameters:
-                parameter_types.append(param["type"])
-            self.functions[name_token.value] = parameter_types
-        self.current_function_return_type = return_type_token.type
-        self.local_variables = {}
-        for param in parameters:
-            self.local_variables[param["name"]] = param["type"]
         body = self.parse_block()
-        self.local_variables = None
-        self.current_function_return_type = None
-        if return_type_token.type != "VOID_TYPE" and not self.check_return_paths(body):
-            raise SyntaxError(
-                f"Function '{name_token.value}' must return a value on all paths "
-                f"at line {name_token.line}, column {name_token.column}"
-            )
         return FunctionDef(
             return_type_token.type,
             name_token.value,
@@ -401,11 +295,6 @@ class Parser:
     def parse_assignment(self, expect_semicolon=True):
         name_token = self.current_token()
         self.expect("IDENTIFIER")
-        if not self.variable_exists(name_token.value):
-            raise SyntaxError(
-                f"Variable '{name_token.value}' does not exist "
-                f"at line {name_token.line}, column {name_token.column}"
-            )
         operator_token = self.current_token()
 
         if operator_token.type in assignment_operators:
@@ -560,18 +449,6 @@ class Parser:
             value = self.parse_expression()
         self.expect("SEMICOLON")
 
-        if is_global or self.local_variables is None:
-            target_scope = self.global_variables
-        else:
-            target_scope = self.local_variables
-
-        if name_token.value in target_scope:
-            raise SyntaxError(
-                f"Variable '{name_token.value}' is already declared "
-                f"at line {name_token.line}, column {name_token.column}"
-            )
-        target_scope[name_token.value] = type_token.type
-
         return VariableDeclaration(
             type_token.type,
             name_token.value,
@@ -592,11 +469,6 @@ class Parser:
             if self.peek(1).type == "LPAREN":
                 return self.parse_function_call()
             else:
-                if not self.variable_exists(token.value):
-                    raise SyntaxError(
-                        f"Variable '{token.value}' does not exist "
-                        f"at line {token.line}, column {token.column}"
-                    )
                 self.expect("IDENTIFIER")
                 return Identifier(token.value, line=token.line, column=token.column)
         if token.type not in value_tokens:
@@ -698,152 +570,7 @@ class Parser:
         statements = []
         while self.current_token().type != "EOF":
             statements.append(self.parse_statement())
-        self.check_function_calls()
         return Program(statements, line=start_token.line, column=start_token.column)
-
-
-operator_symbols = {
-    "PLUS": "+",
-    "MINUS": "-",
-    "STAR": "*",
-    "SLASH": "/",
-    "PERCENT": "%",
-    "LESS": "<",
-    "GREATER": ">",
-    "LESS_EQUAL": "<=",
-    "GREATER_EQUAL": ">=",
-    "EQUAL_EQUAL": "==",
-    "NOT_EQUAL": "!=",
-    "AND": "AND",
-    "OR": "OR",
-    "NOT": "NOT",
-}
-
-
-def format_expression(node):
-    if isinstance(node, Literal):
-        return node.value
-
-    if isinstance(node, Identifier):
-        return node.name
-
-    if isinstance(node, UnaryOp):
-        operand = format_expression(node.operand)
-        if isinstance(node.operand, BinaryOp):
-            operand = f"({operand})"
-        return f"{operator_symbols[node.operator]} {operand}"
-
-    if isinstance(node, FunctionCall):
-        formatted_arguments = []
-        for argument in node.arguments:
-            formatted_arguments.append(format_expression(argument))
-        arguments_text = ", ".join(formatted_arguments)
-        return f"{node.name}({arguments_text})"
-
-    if isinstance(node, BinaryOp):
-        left = format_expression(node.left)
-        right = format_expression(node.right)
-        if isinstance(node.left, BinaryOp):
-            left = f"({left})"
-        if isinstance(node.right, BinaryOp):
-            right = f"({right})"
-        return f"{left} {operator_symbols[node.operator]} {right}"
-
-    raise ValueError(f"Unknown expression node: {node!r}")
-
-
-def print_statement(statement, indent=0):
-    padding = "    " * indent
-
-    if isinstance(statement, Program):
-        for inner in statement.statements:
-            print_statement(inner, indent)
-        return
-
-    if isinstance(statement, FunctionDef):
-        print(
-            f"{padding}FunctionDef(return_type={statement.return_type!r}, "
-            f"name={statement.name!r}, parameters={statement.parameters!r})"
-        )
-        for inner in statement.body:
-            print_statement(inner, indent + 1)
-        return
-
-    if isinstance(statement, If):
-        print(f"{padding}if {format_expression(statement.condition)}")
-        for inner in statement.body:
-            print_statement(inner, indent + 1)
-        if statement.else_body is not None:
-            print(f"{padding}else")
-            for inner in statement.else_body:
-                print_statement(inner, indent + 1)
-        return
-
-    if isinstance(statement, For):
-        print(f"{padding}for {format_expression(statement.condition)}")
-        print(f"{padding}  init:   ", end="")
-        print_statement(statement.init)
-        print(f"{padding}  update: ", end="")
-        print_statement(statement.update)
-        for inner in statement.body:
-            print_statement(inner, indent + 1)
-        return
-
-    if isinstance(statement, While):
-        print(f"{padding}while {format_expression(statement.condition)}")
-        for inner in statement.body:
-            print_statement(inner, indent + 1)
-        return
-
-    if isinstance(statement, VariableDeclaration):
-        value = None
-        if statement.value is not None:
-            value = format_expression(statement.value)
-        print(
-            f"{padding}VariableDeclaration(type={statement.type!r}, "
-            f"name={statement.name!r}, value={value!r}, "
-            f"is_global={statement.is_global!r})"
-        )
-        return
-
-    if isinstance(statement, Assignment):
-        value = format_expression(statement.value)
-        print(
-            f"{padding}Assignment(name={statement.name!r}, "
-            f"operator={statement.operator!r}, value={value!r})"
-        )
-        return
-
-    if isinstance(statement, Increment):
-        print(
-            f"{padding}Increment(name={statement.name!r}, "
-            f"operator={statement.operator!r})"
-        )
-        return
-
-    if isinstance(statement, Print):
-        value = None
-        if statement.value is not None:
-            value = format_expression(statement.value)
-        print(f"{padding}Print(newline={statement.newline!r}, value={value!r})")
-        return
-
-    if isinstance(statement, Return):
-        value = None
-        if statement.value is not None:
-            value = format_expression(statement.value)
-        print(f"{padding}Return(value={value!r})")
-        return
-
-    if isinstance(statement, FunctionCall):
-        formatted_arguments = [format_expression(a) for a in statement.arguments]
-        print(
-            f"{padding}FunctionCall(name={statement.name!r}, "
-            f"arguments={formatted_arguments!r})"
-        )
-        return
-
-    print(f"{padding}{statement!r}")
 
 
 if __name__ == "__main__":
@@ -852,6 +579,11 @@ if __name__ == "__main__":
     parser = Parser(tokens)
     try:
         program = parser.parse_program()
-        print_statement(program)
+        print(f"Parsed {len(tokens)} tokens into {len(program.statements)} statements")
+        for statement in program.statements:
+            print(
+                f"line {statement.line} col {statement.column}: "
+                f"{type(statement).__name__}"
+            )
     except SyntaxError as error:
         print(f"Syntax error: {error}")

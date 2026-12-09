@@ -174,3 +174,159 @@ class Program(ASTNode):
     def __repr__(self):
         return f"Program(statements={self.statements!r})"
 
+
+operator_symbols = {
+    "PLUS": "+",
+    "MINUS": "-",
+    "STAR": "*",
+    "SLASH": "/",
+    "PERCENT": "%",
+    "LESS": "<",
+    "GREATER": ">",
+    "LESS_EQUAL": "<=",
+    "GREATER_EQUAL": ">=",
+    "EQUAL_EQUAL": "==",
+    "NOT_EQUAL": "!=",
+    "AND": "AND",
+    "OR": "OR",
+    "NOT": "NOT",
+}
+
+
+def format_expression(node):
+    if isinstance(node, Literal):
+        return node.value
+
+    if isinstance(node, Identifier):
+        return node.name
+
+    if isinstance(node, UnaryOp):
+        operand = format_expression(node.operand)
+        if isinstance(node.operand, BinaryOp):
+            operand = f"({operand})"
+        return f"{operator_symbols[node.operator]} {operand}"
+
+    if isinstance(node, FunctionCall):
+        formatted_arguments = []
+        for argument in node.arguments:
+            formatted_arguments.append(format_expression(argument))
+        arguments_text = ", ".join(formatted_arguments)
+        return f"{node.name}({arguments_text})"
+
+    if isinstance(node, BinaryOp):
+        left = format_expression(node.left)
+        right = format_expression(node.right)
+        if isinstance(node.left, BinaryOp):
+            left = f"({left})"
+        if isinstance(node.right, BinaryOp):
+            right = f"({right})"
+        return f"{left} {operator_symbols[node.operator]} {right}"
+
+    raise ValueError(f"Unknown expression node: {node!r}")
+
+
+def print_statement(statement, indent=0):
+    padding = "    " * indent
+
+    if isinstance(statement, Program):
+        for inner in statement.statements:
+            print_statement(inner, indent)
+        return
+
+    if isinstance(statement, FunctionDef):
+        print(
+            f"{padding}FunctionDef(return_type={statement.return_type!r}, "
+            f"name={statement.name!r}, parameters={statement.parameters!r})"
+        )
+        for inner in statement.body:
+            print_statement(inner, indent + 1)
+        return
+
+    if isinstance(statement, If):
+        print(f"{padding}if {format_expression(statement.condition)}")
+        for inner in statement.body:
+            print_statement(inner, indent + 1)
+        if statement.else_body is not None:
+            print(f"{padding}else")
+            for inner in statement.else_body:
+                print_statement(inner, indent + 1)
+        return
+
+    if isinstance(statement, For):
+        print(f"{padding}for {format_expression(statement.condition)}")
+        print(f"{padding}  init:   ", end="")
+        print_statement(statement.init)
+        print(f"{padding}  update: ", end="")
+        print_statement(statement.update)
+        for inner in statement.body:
+            print_statement(inner, indent + 1)
+        return
+
+    if isinstance(statement, While):
+        print(f"{padding}while {format_expression(statement.condition)}")
+        for inner in statement.body:
+            print_statement(inner, indent + 1)
+        return
+
+    if isinstance(statement, VariableDeclaration):
+        value = None
+        if statement.value is not None:
+            value = format_expression(statement.value)
+        print(
+            f"{padding}VariableDeclaration(type={statement.type!r}, "
+            f"name={statement.name!r}, value={value!r}, "
+            f"is_global={statement.is_global!r})"
+        )
+        return
+
+    if isinstance(statement, Assignment):
+        value = format_expression(statement.value)
+        print(
+            f"{padding}Assignment(name={statement.name!r}, "
+            f"operator={statement.operator!r}, value={value!r})"
+        )
+        return
+
+    if isinstance(statement, Increment):
+        print(
+            f"{padding}Increment(name={statement.name!r}, "
+            f"operator={statement.operator!r})"
+        )
+        return
+
+    if isinstance(statement, Print):
+        value = None
+        if statement.value is not None:
+            value = format_expression(statement.value)
+        print(f"{padding}Print(newline={statement.newline!r}, value={value!r})")
+        return
+
+    if isinstance(statement, Return):
+        value = None
+        if statement.value is not None:
+            value = format_expression(statement.value)
+        print(f"{padding}Return(value={value!r})")
+        return
+
+    if isinstance(statement, FunctionCall):
+        formatted_arguments = [format_expression(a) for a in statement.arguments]
+        print(
+            f"{padding}FunctionCall(name={statement.name!r}, "
+            f"arguments={formatted_arguments!r})"
+        )
+        return
+
+    print(f"{padding}{statement!r}")
+
+
+if __name__ == "__main__":
+    from lexer import tokens
+    from parser import Parser
+    from ast_nodes import print_statement
+
+    parser = Parser(tokens)
+    try:
+        program = parser.parse_program()
+        print_statement(program)
+    except SyntaxError as error:
+        print(f"Syntax error: {error}")
