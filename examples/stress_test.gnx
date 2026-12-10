@@ -1,0 +1,101 @@
+// Geonex Parser Stress Test
+/*
+   Tests top-level declarations, globals, local scopes,
+   recursion, forward calls, loops, conditionals, and expressions.
+*/
+
+global int global_counter = 0;
+int max_limit = 10;
+float pi_approx = 3.14;
+string app_name = "Geonex";
+bool running = true;
+int uninitialized_top;
+
+// Forward calls to print_banner and classify_number defined later
+void startup_report(int seed) {
+    global int shared_bonus = 5;
+    int local_val = (seed + shared_bonus) * 2 - 1;
+    print_banner(app_name);
+    println(classify_number(local_val));
+    return;
+}
+
+int factorial(int n) {
+    if (n <= 1) {
+        return 1;
+    } else {
+        return n * factorial(n - 1);
+    }
+}
+
+string classify_number(int n) {
+    if (n < 0) {
+        return "negative";
+    } else if (n == 0) {
+        return "zero";
+    } else if (n > 0 && n <= 10) {
+        return "small";
+    } else {
+        return "large";
+    }
+}
+
+bool in_range(int value, int low, int high) {
+    bool valid = !(value < low) && (value <= high || value == 100);
+    return valid;
+}
+
+float weighted_score(int n, float weight) {
+    float total = (n * weight + pi_approx) / 2.0;
+    float offset = -3.0;
+    total += offset;
+    total -= 1.0;
+    total *= 2.0;
+    total /= 2.0;
+    return total;
+}
+
+void print_banner(string label) {
+    print("App: ");
+    println(label);
+    println();
+}
+
+void loop_demo(int limit) {
+    int sum = 0;
+    for (int i = 0; i < limit; i++) {
+        if (i % 2 == 0) {
+            sum += i;
+        } else {
+            sum += 1;
+        }
+        global_counter++;
+    }
+
+    int j;
+    for (j = limit; j > 0; j--) {
+        sum -= 1;
+    }
+
+    int steps = 3;
+    while (steps > 0 && running) {
+        steps--;
+        global_counter += 2;
+    }
+}
+
+// Top-level statements mixing globals, recursion, and nested expressions
+uninitialized_top = factorial(5) + shared_bonus;
+startup_report(3);
+loop_demo(4);
+
+int final_check = factorial(4) % 5 + -2;
+bool ok = in_range(final_check, 0, max_limit) && !false;
+float score = weighted_score(final_check, 1.5);
+
+if (ok && score > 0.0) {
+    println(uninitialized_top);
+    println(global_counter);
+} else {
+    println("Failed check");
+}
