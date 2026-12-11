@@ -4,10 +4,11 @@
 # Run it from the cloned Gexo folder:   ./install.sh
 #
 # What it does:
-#   1. finds Python 3.9 or newer
-#   2. makes a private Python environment in ~/.gexo/venv
-#   3. installs Gexo into it (editable: `git pull` updates Gexo)
-#   4. puts a `gexo` command in ~/.local/bin and makes sure that folder is on your PATH
+#   1. finds Python 3.9 or newer and Rust (cargo)
+#   2. builds the GVM (the virtual machine, written in Rust)
+#   3. makes a private Python environment in ~/.gexo/venv for the compiler
+#   4. installs Gexo into it (editable: `git pull` updates Gexo)
+#   5. puts a `gexo` command in ~/.local/bin and makes sure that folder is on your PATH
 #
 # To remove Gexo again:   rm -rf ~/.gexo ~/.local/bin/gexo
 
@@ -32,17 +33,28 @@ done
 [ -n "$PYTHON" ] || fail "Python 3.9 or newer is needed. Install it from https://www.python.org/downloads/ and run ./install.sh again."
 say "using $("$PYTHON" --version 2>&1)"
 
-# 2. private environment
+# Rust, for the GVM
+CARGO="$(command -v cargo || true)"
+[ -n "$CARGO" ] || { [ -x "$HOME/.cargo/bin/cargo" ] && CARGO="$HOME/.cargo/bin/cargo"; }
+[ -n "$CARGO" ] || fail "Rust is needed to build the GVM. Install it from https://rustup.rs and run ./install.sh again."
+"$CARGO" --version >/dev/null 2>&1 || fail "Rust is installed but has no toolchain yet. Run: rustup default stable"
+
+# 2. build the GVM
+say "building the GVM with $("$CARGO" --version)"
+"$CARGO" build --release --quiet --manifest-path "$GEXO_SRC/gvm/Cargo.toml" ||
+    fail "building the GVM failed (cargo needs an internet connection the first time)."
+
+# 3. private environment
 if ! "$PYTHON" -m venv "$GEXO_HOME/venv" >/dev/null 2>&1; then
     fail "could not create a Python environment. On Debian/Ubuntu run: sudo apt install python3-venv"
 fi
 
-# 3. install Gexo
+# 4. install Gexo
 say "installing Gexo from $GEXO_SRC"
 "$GEXO_HOME/venv/bin/python" -m pip install --quiet --disable-pip-version-check --editable "$GEXO_SRC" ||
     fail "installing failed (pip needs an internet connection the first time)."
 
-# 4. the gexo command
+# 5. the gexo command
 mkdir -p "$BIN_DIR"
 ln -sf "$GEXO_HOME/venv/bin/gexo" "$BIN_DIR/gexo"
 

@@ -2,7 +2,7 @@
 
 This document defines the bytecode format used by the Gexo compiler (codegen)
 and executed by the Gexo Virtual Machine (GVM). It is the contract between
-`compiler/codegen.py` and `gvm/gvm.py`.
+`compiler/codegen.py` and `gvm/src/main.rs`.
 
 ## 1. Basic model
 

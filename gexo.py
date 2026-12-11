@@ -1,12 +1,18 @@
 import json
 import os
+import subprocess
 import sys
 
 from compiler.lexer import lex
 from compiler.parser import Parser
 from compiler.semantic import SemanticAnalyzer, SemanticError
 from compiler.codegen import CodeGenerator
-from gvm.gvm import GVM, GVMError
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+class GVMError(Exception):
+    pass
 
 
 def compile_source(source):
@@ -38,17 +44,21 @@ def build_file(gx_file):
         source = f.read()
     _, _, bytecode = compile_source(source)
     gxb_file = os.path.splitext(gx_file)[0] + ".gxb"
-    data = {
+    with open(gxb_file, "w") as f:
+        json.dump(bytecode_document(bytecode), f, indent=1)
+    print(f"Built {gxb_file}")
+
+
+def bytecode_document(bytecode):
+    return {
         "format": BYTECODE_FORMAT,
         "version": BYTECODE_VERSION,
         "functions": bytecode,
     }
-    with open(gxb_file, "w") as f:
-        json.dump(data, f, indent=1)
-    print(f"Built {gxb_file}")
 
 
 def load_bytecode(gxb_file):
+    # Reads a .gxb file into Python (used for disassembling, not for running).
     with open(gxb_file, "r") as f:
         try:
             data = json.load(f)
@@ -72,15 +82,35 @@ def load_bytecode(gxb_file):
     return functions
 
 
+def find_gvm():
+    # The GVM is written in Rust and lives in gvm/. GEXO_GVM can point elsewhere.
+    path = os.environ.get("GEXO_GVM")
+    if path:
+        return path
+    exe = "gvm.exe" if os.name == "nt" else "gvm"
+    path = os.path.join(ROOT, "gvm", "target", "release", exe)
+    return path if os.path.exists(path) else None
+
+
 def run_file(file):
+    gvm = find_gvm()
+    if gvm is None:
+        manifest = os.path.join(ROOT, "gvm", "Cargo.toml")
+        print("GEXO: the GVM is not built yet. Build it with:")
+        print(f"      cargo build --release --manifest-path {manifest}")
+        sys.exit(1)
     if file.endswith(".gxb"):
-        bytecode = load_bytecode(file)
+        if not os.path.exists(file):
+            raise FileNotFoundError(file)
+        result = subprocess.run([gvm, file])
     else:
         with open(file, "r") as f:
             source = f.read()
         _, _, bytecode = compile_source(source)
-    vm = GVM(bytecode)
-    vm.run()
+        sys.stdout.flush()
+        result = subprocess.run([gvm, "-"], input=json.dumps(bytecode_document(bytecode)), text=True)
+    if result.returncode != 0:
+        sys.exit(result.returncode)
 
 
 def main(argv):
@@ -120,6 +150,8 @@ def main(argv):
     except GVMError as error:
         print(f"Runtime error: {error}")
         sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 def cli():

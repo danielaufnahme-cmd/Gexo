@@ -13,4 +13,4 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 py-modules = ["gexo"]
-packages = ["compiler", "gvm"]
+packages = ["compiler"]

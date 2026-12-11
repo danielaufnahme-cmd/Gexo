@@ -2,7 +2,7 @@
 
 Official documentation for the Gexo programming language, version `0.1.0-alpha`.
 
-Gexo is a statically typed hobby language with a simple, readable syntax. Programs are compiled to bytecode and run on the Gexo Virtual Machine (GVM). The compiler and GVM are written in Python.
+Gexo is a statically typed hobby language with a simple, readable syntax. Programs are compiled to bytecode and run on the Gexo Virtual Machine (GVM). The compiler is written in Python and the GVM in Rust.
 
 ```java
 int square(int n) {

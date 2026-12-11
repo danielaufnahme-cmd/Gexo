@@ -35,7 +35,7 @@ Python   source  ->  (hidden)  ->  bytecode           ->  Python VM
 Gexo   source  ->  gexo.py    ->  bytecode (.gxb)   ->  GVM
 ```
 
-Today the Gexo compiler and the GVM are written in Python. See [How it works](how-it-works.md).
+Today the Gexo compiler is written in Python and the GVM in Rust. See [How it works](how-it-works.md).
 
 ## Hello world
 
@@ -309,10 +309,10 @@ println(9223372036854775807 + 1);
 ```
 
 ```text
-9223372036854775808
+Runtime error: Integer overflow (the number is too big for an int)
 ```
 
-Today a Gexo `int` has no size limit, like Python's, because the GVM is written in Python. In Java and C++ the same sum overflows: a Java `long` wraps around to a large negative number, and in C++ the result is undefined. This may change when the GVM is rewritten in C or Rust.
+A Gexo `int` is 64 bits, like a Java `long`, so it goes up to `9223372036854775807`. Going past that stops the program with an error. Java wraps around to a large negative number without telling you, C++ leaves the result undefined, and Python has no limit at all.
 
 ## What Gexo does not have yet
 

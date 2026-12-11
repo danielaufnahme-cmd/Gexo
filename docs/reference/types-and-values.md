@@ -42,7 +42,7 @@ println(-7 % 2);
 ```
 
 > [!NOTE]
-> The alpha runs on Python, so an `int` has no fixed size limit. `9223372036854775807 + 1` prints `9223372036854775808`. Do not rely on this. A future version may use fixed-size integers.
+> An `int` is 64 bits: from `-9223372036854775808` to `9223372036854775807`. Going past that, for example `9223372036854775807 + 1`, stops the program with `Runtime error: Integer overflow`.
 
 ## float
 

@@ -20,14 +20,14 @@ Gexo is a hobby project and the alpha is early. Everything on this page can chan
 | Comparing strings with `<` and `>` | not available |
 | Mixed `int`/`float` assignment (`float f = 2;`) | an error, by design for now |
 | Garbage collector | not needed yet, because Python manages memory |
-| A GVM written in C or Rust | planned |
+| A GVM written in Rust | done |
 | Self-hosting (Gexo compiler written in Gexo) | long-term goal |
 
 ## Current limits
 
 These behave in ways you should know about.
 
-- **Integers have no fixed size.** They are Python integers, so they do not overflow.
+- **Integers are 64 bits.** Going past `9223372036854775807` stops the program with an overflow error.
 - **No exponent floats.** `1e3` and `.5` are not valid numbers.
 - **One error at a time.** Compilation stops at the first error.
 - **Names must be declared before use** in the source text, including `global` variables.
@@ -44,7 +44,7 @@ The language aims to combine the readability of Python with the structure of Jav
 1. Imports and modules, including Gexo files, data files and Python modules.
 2. A standard library.
 3. Arrays, `const`, `char` and classes.
-4. A faster GVM in C or Rust, with a garbage collector.
+4. A garbage collector in the GVM, for arrays and classes.
 5. Better tooling: a formatter, a project system, editor support.
 6. Self-hosting.
 

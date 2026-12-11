@@ -18,7 +18,7 @@ checked AST
    |  codegen    compiler/codegen.py
    v
 bytecode  ---- optional: saved as a .gxb file
-   |  GVM        gvm/gvm.py
+   |  GVM        gvm/src/main.rs (Rust)
    v
 output
 ```
@@ -102,7 +102,9 @@ The Gexo Virtual Machine (GVM) runs bytecode. It is a **stack machine** with cal
 
 The GVM raises the `Runtime error`s: division by zero and call depth above 1000.
 
-The compiler and the GVM are both written in Python. Python frees memory for the program, so Gexo has no garbage collector yet.
+The compiler is written in Python, the GVM in Rust. `gexo run file.gx` compiles in Python and hands the bytecode to the GVM program `gvm`. Before running, the GVM turns every name into a number: variables become numbered slots and calls point straight at the function, so the main loop never looks up a name. That makes it about 50 times faster than the first GVM, which was written in Python.
+
+Values are numbers, booleans and strings, and Rust frees a string as soon as nothing uses it, so Gexo needs no garbage collector yet.
 
 Full instruction list, argument formats and translation rules: [Gexo bytecode](language/bytecode.md).
 

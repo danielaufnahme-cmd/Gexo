@@ -23,6 +23,8 @@ First working alpha: `python gexo.py run file.gx` compiles to bytecode and runs 
 
 ### Added
 
+* The GVM is rewritten in Rust (`gvm/`), about 50 times faster; the Python GVM is retired. `int` is now 64 bits and overflow is a runtime error
+
 * `gexo` command and one-step setup scripts: `./install.sh` (macOS, Linux) and `install.ps1` (Windows)
 
 * Initial Gexo lexer

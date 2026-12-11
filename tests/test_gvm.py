@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import subprocess
@@ -11,13 +12,23 @@ from compiler.lexer import lex
 from compiler.parser import Parser
 from compiler.semantic import SemanticAnalyzer
 from compiler.codegen import CodeGenerator
-from gvm.gvm import GVM, GVMError
+from gexo import bytecode_document, find_gvm
+
+GVM_PATH = find_gvm()
+if GVM_PATH is None:
+    sys.exit("The Rust GVM is not built. Run: cargo build --release --manifest-path gvm/Cargo.toml")
+
+
+class GVMError(Exception):
+    pass
+
 
 passed = 0
 failed = 0
 
 
 def run_source(source):
+    # Compile in Python, run on the Rust GVM.
     tokens = lex(source)
     parser = Parser(tokens)
     program = parser.parse_program()
@@ -25,9 +36,14 @@ def run_source(source):
     analyzer.analyze(program)
     gen = CodeGenerator()
     bytecode = gen.generate(program)
-    vm = GVM(bytecode)
-    vm.run()
-    return "".join(vm.output)
+    res = subprocess.run(
+        [GVM_PATH, "-"], input=json.dumps(bytecode_document(bytecode)),
+        capture_output=True, text=True,
+    )
+    if res.returncode != 0:
+        marker = "Runtime error: "
+        raise GVMError(res.stdout[res.stdout.rfind(marker) + len(marker):].strip())
+    return res.stdout
 
 
 def check(name, fn):
@@ -208,6 +224,16 @@ def test_stress_full():
 
 
 check("full stress_test.gx output", test_stress_full)
+
+
+# Rust GVM: number printing and limits
+expect_output("float always has a decimal point", "println(6.0 / 2.0);", "3.0\n")
+expect_output("shortest float digits", "println(0.1 + 0.2);", "0.30000000000000004\n")
+expect_output("big float uses exponent", "println(10000000000.0 * 10000000.0);", "1e+17\n")
+expect_output("negative int division truncates", "println(-7 / 2); println(-7 % 2);", "-3\n-1\n")
+expect_runtime_error("int division by zero", "int z = 0; println(1 / z);", "Division by zero")
+expect_runtime_error("int overflow", "int x = 9223372036854775807; println(x + 1);", "Integer overflow")
+expect_runtime_error("too deep recursion", "int f(int n) { return f(n + 1); } println(f(0));", "Maximum call depth exceeded")
 
 
 # CLI

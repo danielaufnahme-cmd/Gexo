@@ -5,9 +5,10 @@ Install Gexo, write your first program, and learn the three commands: `check`, `
 ## Requirements
 
 - [Git](https://git-scm.com/downloads)
-- [Python](https://www.python.org/downloads/) 3.9 or newer
+- [Python](https://www.python.org/downloads/) 3.9 or newer, for the compiler
+- [Rust](https://rustup.rs), to build the GVM (the virtual machine)
 
-Gexo has no other dependencies. The compiler and the virtual machine are written in Python, so there is nothing to build.
+Gexo has no other dependencies. The compiler is written in Python. The GVM is written in Rust, and the setup below builds it for you.
 
 ## Install
 

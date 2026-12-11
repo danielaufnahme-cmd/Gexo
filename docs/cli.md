@@ -107,7 +107,7 @@ python compiler/lexer.py       # tokens
 python compiler/parser.py      # statements of the AST
 python compiler/semantic.py    # semantic check summary
 python compiler/codegen.py     # bytecode listing
-python gvm/gvm.py              # runs the example on the GVM
+gvm/target/release/gvm hello.gxb   # runs a built program on the GVM
 ```
 
 Run these from the repository root.

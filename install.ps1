@@ -4,10 +4,11 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 #
 # What it does:
-#   1. finds Python 3.9 or newer
-#   2. makes a private Python environment in %USERPROFILE%\.gexo\venv
-#   3. installs Gexo into it (editable: `git pull` updates Gexo)
-#   4. puts a `gexo` command in %USERPROFILE%\.gexo\bin and adds that folder to your PATH
+#   1. finds Python 3.9 or newer and Rust (cargo)
+#   2. builds the GVM (the virtual machine, written in Rust)
+#   3. makes a private Python environment in %USERPROFILE%\.gexo\venv for the compiler
+#   4. installs Gexo into it (editable: `git pull` updates Gexo)
+#   5. puts a `gexo` command in %USERPROFILE%\.gexo\bin and adds that folder to your PATH
 #
 # To remove Gexo again: delete the folder %USERPROFILE%\.gexo
 # and remove %USERPROFILE%\.gexo\bin from your user PATH.
@@ -39,17 +40,34 @@ if (-not $exe) {
 }
 Say ("using " + (& $exe @pyArgs --version))
 
-# 2. private environment
+# Rust, for the GVM
+$Cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
+if (-not $Cargo) {
+    $Fallback = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
+    if (Test-Path $Fallback) { $Cargo = $Fallback }
+}
+if (-not $Cargo) {
+    Fail "Rust is needed to build the GVM. Install it from https://rustup.rs (accept the Visual Studio build tools it offers) and run this again."
+}
+& $Cargo --version *> $null
+if ($LASTEXITCODE -ne 0) { Fail "Rust is installed but has no toolchain yet. Run: rustup default stable" }
+
+# 2. build the GVM
+Say ("building the GVM with " + (& $Cargo --version))
+& $Cargo build --release --quiet --manifest-path (Join-Path $GexoSrc "gvm\Cargo.toml")
+if ($LASTEXITCODE -ne 0) { Fail "building the GVM failed (cargo needs an internet connection the first time)." }
+
+# 3. private environment
 & $exe @pyArgs -m venv (Join-Path $GexoHome "venv")
 if ($LASTEXITCODE -ne 0) { Fail "could not create a Python environment." }
 $VenvPython = Join-Path $GexoHome "venv\Scripts\python.exe"
 
-# 3. install Gexo
+# 4. install Gexo
 Say "installing Gexo from $GexoSrc"
 & $VenvPython -m pip install --quiet --disable-pip-version-check --editable $GexoSrc
 if ($LASTEXITCODE -ne 0) { Fail "installing failed (pip needs an internet connection the first time)." }
 
-# 4. the gexo command: a small gexo.cmd in .gexo\bin, so only `gexo` is added to PATH
+# 5. the gexo command: a small gexo.cmd in .gexo\bin, so only `gexo` is added to PATH
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 $GexoExe = Join-Path $GexoHome "venv\Scripts\gexo.exe"
 Set-Content -Path (Join-Path $BinDir "gexo.cmd") -Value "@`"$GexoExe`" %*" -Encoding ASCII

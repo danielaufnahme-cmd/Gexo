@@ -31,5 +31,6 @@ Desktop.ini
 # documentation website (its own repository)
 website/
 delete/
+gvm/target/
 *.gxb
 *.gnxb

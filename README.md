@@ -14,9 +14,9 @@ The goal of Gexo is to provide a simple, readable syntax while still being suita
 
 Gexo has reached a working alpha (`0.1.0-alpha`).
 
-`gexo run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The lexer, parser, AST, semantic analysis, code generator and GVM all exist. The compiler and the GVM are currently written in Python.
+`gexo run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The lexer, parser, AST, semantic analysis, code generator and GVM all exist. The compiler is written in Python and the GVM in Rust.
 
-Not implemented yet: imports, a standard library, arrays, `const`, `char`, objects / classes, a faster GVM written in C or Rust, and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
+Not implemented yet: imports, a standard library, arrays, `const`, `char`, objects / classes, and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
 
 This project is not production-ready yet.
 
@@ -234,12 +234,12 @@ The development process, and where each stage lives:
 2. Parser (`compiler/parser.py`)
 3. Abstract Syntax Tree (`compiler/ast_nodes.py`)
 4. Semantic analysis and type checking (`compiler/semantic.py`)
-5. Code generation to Gexo bytecode (`compiler/codegen.py`) and the Gexo Virtual Machine, GVM, a stack machine with call frames (`gvm/gvm.py`). Both are written in Python for now.
+5. Code generation to Gexo bytecode (`compiler/codegen.py`) and the Gexo Virtual Machine, GVM, a stack machine with call frames (`gvm/src/main.rs`). The compiler is written in Python, the GVM in Rust.
 6. Standard library
 7. Tooling
 8. Self-hosting
 
-Garbage collection is not needed yet, because Python frees the memory. A mark-and-sweep garbage collector is planned for when the GVM is rewritten in C or Rust and arrays and classes arrive.
+Garbage collection is not needed yet: values are numbers, booleans and strings, and Rust frees each string when nothing uses it anymore. A garbage collector is planned for when arrays and classes arrive.
 
 The long-term goal is to write the compiler in Gexo itself, while the GVM stays in a low-level language (like `javac` and the JVM).
 
@@ -288,7 +288,7 @@ python compiler/parser.py      # recognised statements
 python compiler/ast_nodes.py   # the syntax tree
 python compiler/semantic.py    # semantic check result
 python compiler/codegen.py     # bytecode
-python gvm/gvm.py              # runs the program
+gvm/target/release/gvm hello.gxb   # runs a built program on the GVM
 ```
 
 ### Tests
