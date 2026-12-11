@@ -6,6 +6,19 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Planned
+
+* Imports
+* Standard library
+* Arrays, `const`, `char`, objects / classes
+* Saving bytecode to a file
+* GVM in C or Rust, with a mark-and-sweep garbage collector
+* Self-hosting
+
+## [0.1.0-alpha] - 2026-12-11
+
+First working alpha: `python geo.py run file.gnx` compiles to bytecode and runs it on the GVM.
+
 ### Added
 
 * Initial Geonex lexer
@@ -30,6 +43,21 @@ The format is based on Keep a Changelog.
 * Function declarations with explicit return types and typed parameters
 * `return` with a value
 * Function calls as statements
+* `int x;` without a value (defaults `0`, `0.0`, `""`, `false`)
+* `+=`, `-=`, `*=`, `/=` and `++` / `--` as statements
+* Unary minus (`int z = -5;`)
+* `void` functions and `return;`
+* Function calls inside expressions
+* `global` variables
+* Abstract Syntax Tree (`compiler/ast_nodes.py`) with tree printing
+* Semantic analysis: type checking, undefined variables and functions, argument count and types, return types, all paths return, `return` outside a function, nested functions, duplicate declarations
+* Block scope: each `{ }` and each `for` loop has its own scope
+* Code generator: AST to GVM bytecode (`compiler/codegen.py`)
+* Geonex Virtual Machine, a stack machine with call frames (`gvm/gvm.py`)
+* Command line: `python geo.py check file.gnx` and `python geo.py run file.gnx`
+* Runtime errors for division by zero and too-deep recursion
+* Short-circuit `&&` and `||`
+* Tests: `tests/test_parser.py`, `tests/test_semantic.py`, `tests/test_codegen.py`, `tests/test_gvm.py` and pytest
 
 ### Changed
 
@@ -38,40 +66,26 @@ Language decisions documented in `README.md` and `ROADMAP.md`:
 * Variables can be declared without a value (`int x;`)
 * A variable keeps its declared type; assigning a value of another type is a type error
 * Functions can return `void`, and `void` functions may use `return;`
-* Global variables must be marked with `global`
-* Boolean logic uses `&&`, `||` and `!`, not `and`, `or` and `not`
+* Global variables must be marked with `global`; every global exists from the start of the program with its default value, and its `= value` runs when the declaration is reached
+* A block cannot redeclare a name already declared in an outer block of the same function (like Java); a local may share a name with a global
+* Boolean logic uses `&&`, `||` and `!`; `and`, `or` and `not` were removed from the lexer
 * Conditions must be `bool`; there is no truthiness
-* Imports end with a semicolon: `import math;`, `import earnings.json;`, `import py.math;`
+* Integer division rounds toward zero like Java (`-7 / 2 = -3`, `-7 % 2 = -1`)
+* Booleans print as `true` / `false`
+* Function arguments must be separated by commas
+* Imports end with a semicolon: `import math;`, `import earnings.json;`, `import py.math;` (not implemented yet)
 * `const`, arrays, `char`, objects/classes and other-language interoperability are planned for later
 
-### Known Issues
+### Fixed
 
-* The lexer still accepts `and`, `or` and `not`
-* `int x;` (declaration without a value) is rejected
-* `y += 5;` and `y++;` are rejected as statements; they only work in a `for` update
-* `void` functions and `return;` are rejected
-* A function call inside an expression fails (`int x = add(5, 10);`) because the call consumes the `;`; this also stops `examples/hello.gnx` from parsing
-* Function arguments are not required to be separated by commas (`add(5 6);` is accepted)
-* A file ending right after a type (`int`) crashes with a Python `IndexError` instead of a syntax error
-* The lexer reads `examples/hello.gnx` whenever it is imported
-
-### In Progress
-
-* Started Abstract Syntax Tree
-* Functions: `void`, `return;` and calls inside expressions
-* Function calls
-
-### Planned
-
-* `global` variables
-* Imports
-* Semantic analysis
-* Type checking
-* Code generation
-* Runtime / virtual machine
-* Standard library
-* Self-hosting
+* `int x;` (declaration without a value) was rejected
+* `y += 5;` and `y++;` were rejected as statements
+* `void` functions and `return;` were rejected
+* A function call inside an expression failed (`int x = add(5, 10);`); `examples/hello.gnx` now parses
+* `add(5 6);` was accepted without a comma
+* A file ending right after a type (`int`) crashed with a Python `IndexError` instead of a syntax error
+* The lexer read `examples/hello.gnx` whenever it was imported
 
 ## Version History
 
-Geonex has not reached its first official release yet.
+Geonex has reached a first alpha (`0.1.0-alpha`). It has not reached an official release yet.

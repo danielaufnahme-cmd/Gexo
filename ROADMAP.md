@@ -20,11 +20,11 @@ The roadmap may change as the language develops.
 * [x] Add basic lexer error handling
 * [x] Add `//` and `/* */` comments
 * [x] Add `&&`, `||` and `!` operators
-* [ ] Remove the `and`, `or` and `not` keywords (Geonex uses `&&`, `||`, `!`)
+* [x] Remove the `and`, `or` and `not` keywords (Geonex uses `&&`, `||`, `!`)
 * [x] Add the `void` keyword
 * [x] Add the `global` keyword
 * [ ] Add the `import` keyword
-* [ ] Stop the lexer from reading `examples/hello.gnx` when it is imported
+* [x] Stop the lexer from reading `examples/hello.gnx` when it is imported
 
 ## Phase 2 — Parser
 
@@ -69,46 +69,46 @@ The roadmap may change as the language develops.
 
 ## Phase 3 — Abstract Syntax Tree
 
-* [ ] Create AST architecture
-* [ ] Create variable declaration nodes
-* [ ] Create literal nodes
-* [ ] Create identifier nodes
-* [ ] Create binary expression nodes
-* [ ] Create unary expression nodes
-* [ ] Create assignment nodes
-* [ ] Create conditional nodes
-* [ ] Create loop nodes
-* [ ] Create function declaration nodes
-* [ ] Create function call nodes
-* [ ] Create return nodes
-* [ ] Create program/root node
+* [x] Create AST architecture
+* [x] Create variable declaration nodes
+* [x] Create literal nodes
+* [x] Create identifier nodes
+* [x] Create binary expression nodes
+* [x] Create unary expression nodes
+* [x] Create assignment nodes
+* [x] Create conditional nodes
+* [x] Create loop nodes
+* [x] Create function declaration nodes
+* [x] Create function call nodes
+* [x] Create return nodes
+* [x] Create program/root node
 
 ## Phase 4 — Semantic Analysis
 
-* [ ] Create semantic analyzer
-* [ ] Implement symbol tables
-* [ ] Implement variable scope
-* [ ] Implement type checking
-* [ ] Detect undefined variables
-* [ ] Detect invalid assignments (a variable keeps its declared type: `int x = 5; x = "hello";` is an error)
-* [ ] Require `bool` conditions in `if`, `while` and `for` (no truthiness)
-* [ ] Check function arguments
-* [ ] Check function return types
-* [ ] Check that non-void functions return a value
-* [ ] Allow `return;` only in `void` functions
-* [ ] Implement `global` variables (scope rules still to be decided)
-* [ ] Detect invalid operations
-* [ ] Improve semantic error messages
+* [x] Create semantic analyzer
+* [x] Implement symbol tables
+* [x] Implement variable scope
+* [x] Implement type checking
+* [x] Detect undefined variables
+* [x] Detect invalid assignments (a variable keeps its declared type: `int x = 5; x = "hello";` is an error)
+* [x] Require `bool` conditions in `if`, `while` and `for` (no truthiness)
+* [x] Check function arguments
+* [x] Check function return types
+* [x] Check that non-void functions return a value
+* [x] Allow `return;` only in `void` functions
+* [x] Implement `global` variables
+* [x] Detect invalid operations
+* [x] Improve semantic error messages
 
 ## Phase 5 — Execution
 
-* [ ] Decide final execution architecture
-* [ ] Design Geonex runtime
+* [x] Decide final execution architecture
+* [x] Design Geonex runtime
 * [ ] Design memory management
-* [ ] Implement runtime values
-* [ ] Implement execution of expressions
-* [ ] Implement execution of statements
-* [ ] Implement function execution
+* [x] Implement runtime values
+* [x] Implement execution of expressions
+* [x] Implement execution of statements
+* [x] Implement function execution
 * [ ] Implement standard runtime functionality
 * [ ] Import Geonex modules (`import math;` finds `math.gnx`)
 * [ ] Import data files (`import earnings.json;`)
@@ -176,8 +176,6 @@ Planned, but intentionally not part of the language yet:
 
 These need a decision before they can be implemented:
 
-* Scope and shadowing rules for `global` variables, e.g. whether a local variable may have the same name as a global
 * Whether `global` declarations and imports may appear only at the top of a file or anywhere
 * How `import a.b;` is told apart: a data file (`earnings.json`) or a nested module
 * How Python modules are loaded and called at runtime
-* Whether Geonex has a unary minus (`int z = -5;` is not accepted today)

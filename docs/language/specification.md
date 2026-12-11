@@ -21,6 +21,8 @@ GVM
     ↓
 Operating system
 
+The current compiler and GVM are written in Python.
+
 ## Variables
 
 int age = 14;

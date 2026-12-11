@@ -625,6 +625,13 @@ prints `Runtime error: Division by zero` (matching the style of other errors).
     `STORE_LOCAL`.
   - else -> `LOAD_GLOBAL` / `STORE_GLOBAL`.
 - This matches the resolver behavior of the semantic analyzer.
+- Every global exists from the start of the program with its default value
+  (`0`, `0.0`, `""`, `false`), even one declared inside a function that has not
+  run yet. The `= value` part runs when the declaration is reached. Example:
+  `void setup() { global int bonus = 5; } println(bonus); setup(); println(bonus);`
+  prints `0` then `5`.
+- A block cannot redeclare a name already declared in an outer block of the same
+  function; a local may share a name with a global.
 
 ## 5. Worked end-to-end: `factorial` and `run_demo` (from `examples/hello.gnx`)
 

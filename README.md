@@ -10,23 +10,23 @@ The goal of Geonex is to provide a simple, readable syntax while still being sui
 
 ## Project Status
 
-Geonex is currently in early development.
+Geonex has reached a working alpha (`0.1.0-alpha`).
 
-The lexer has been implemented and the parser is currently being developed. The parser can already recognize variable declarations, assignments, expressions, conditions, loops, printing, function declarations and function-call statements.
+`python geo.py run file.gnx` compiles a Geonex program to bytecode and runs it on the Geonex Virtual Machine (GVM). The lexer, parser, AST, semantic analysis, code generator and GVM all exist. The compiler and the GVM are currently written in Python.
 
-Several language decisions have been made that the parser does not support yet. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
-
-There is no AST, semantic analysis or runtime yet, so Geonex programs can be parsed but not run.
+Not implemented yet: imports, a standard library, arrays, `const`, `char`, objects / classes, saving bytecode to a file, a faster GVM written in C or Rust, and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
 
 This project is not production-ready yet.
 
 ## Current Features
 
-What the lexer and parser handle today:
+What works today:
 
 * Integer, floating-point, string and boolean values
-* Variable declarations with a value (`int age = 14;`)
-* Assignments (`age = 15;`)
+* Variable declarations with a value (`int age = 14;`) or without (`int x;`, which gets a default value)
+* Assignments (`age = 15;`) and compound assignments (`+=` `-=` `*=` `/=`)
+* `++` and `--` as statements
+* Unary minus (`int z = -5;`)
 * Arithmetic operators: `+` `-` `*` `/` `%`
 * Comparison operators: `==` `!=` `<` `>` `<=` `>=`
 * Logical operators: `&&` `||` `!`
@@ -35,9 +35,13 @@ What the lexer and parser handle today:
 * `while`
 * `for` (`for (int i = 0; i < 10; i++)`)
 * `print` and `println`
-* Function declarations with an explicit return type and typed parameters
-* `return` with a value
-* Function calls as statements (`add(5, 10);`)
+* Function declarations with an explicit return type (including `void`) and typed parameters
+* `return` with a value, and `return;` in `void` functions
+* Function calls as statements and inside expressions (`add(5, 10);`, `int r = add(5, 10);`)
+* `global` variables
+* Type checking and semantic checks (undefined names, argument count and types, return types, duplicate declarations)
+* Block scope
+* Runtime errors for division by zero and too-deep recursion
 * `//` and `/* */` comments
 * Line and column information for tokens
 * Syntax error reporting with line and column
@@ -53,7 +57,7 @@ bool active = true;
 
 ## Language Design
 
-These are the decisions that have been made for the language so far. Items marked **not implemented yet** are decided but not yet supported by the compiler.
+These are the decisions that have been made for the language so far. Items marked **not implemented yet** are decided but not yet supported.
 
 ### Variables
 
@@ -70,8 +74,11 @@ x = "hello";    // type error: x is an int
 
 Geonex does not use Python-style dynamic types. A variable keeps the type it was declared with.
 
-* Declaring without a value (`int x;`): **not implemented yet**
-* Rejecting values of the wrong type: belongs to type checking, **not implemented yet**
+A variable declared without a value gets a default: `0` for `int`, `0.0` for `float`, `""` for `string` and `false` for `bool`.
+
+Values of the wrong type are rejected by type checking.
+
+Each `{ }` block and each `for` loop has its own scope. A block cannot redeclare a name that is already declared in an outer block of the same function (like Java). A local variable may have the same name as a global.
 
 ### Functions
 
@@ -98,10 +105,7 @@ println(add(5, 10));
 return add(5, 10);
 ```
 
-* `void` return type: **not implemented yet**
-* `return;` without a value: **not implemented yet**
-* Function calls inside expressions: **not implemented yet**
-* Checking return types and arguments: belongs to semantic analysis, **not implemented yet**
+Semantic analysis checks the return types, the number and types of arguments, that every path of a non-void function returns, and that `return` is only used inside a function. Functions cannot be nested.
 
 ### Global variables
 
@@ -111,9 +115,19 @@ Global variables must be marked with `global`. A variable is not global unless i
 global int y = 20;
 ```
 
-The exact scope and shadowing rules have not been decided yet.
+Every global exists from the start of the program with its default value, even one declared inside a function that has not run yet. Its `= value` runs when the declaration is reached.
 
-* `global`: **not implemented yet**
+```gnx
+void setup() {
+    global int bonus = 5;
+}
+
+println(bonus);   // 0
+setup();
+println(bonus);   // 5
+```
+
+Whether `global` declarations may appear only at the top of a file has not been decided yet.
 
 ### Boolean logic
 
@@ -129,9 +143,7 @@ if (!done || ready) {
 }
 ```
 
-`and`, `or` and `not` are not Geonex operators.
-
-* `&&`, `||` and `!` are implemented. The lexer still accepts `and`, `or` and `not`; these are to be removed.
+`and`, `or` and `not` are not Geonex operators. `&&` and `||` are short-circuit: the right side is not evaluated if the left side already decides the result.
 
 ### Conditions
 
@@ -145,7 +157,7 @@ if (ready) { }   // valid
 if (count) { }   // error: count is an int, not a bool
 ```
 
-* Rejecting non-boolean conditions: belongs to type checking, **not implemented yet**
+Non-boolean conditions are rejected by type checking.
 
 ### Imports
 
@@ -209,16 +221,20 @@ The syntax is still being developed, so examples may change as the language evol
 
 Geonex is currently being developed from the ground up.
 
-The current development process includes:
+The development process, and where each stage lives:
 
-1. Lexer
-2. Parser
-3. Abstract Syntax Tree
-4. Semantic analysis and type checking
-5. Code generation / runtime (planned: Geonex bytecode running on the Geonex Virtual Machine, GVM)
+1. Lexer (`compiler/lexer.py`)
+2. Parser (`compiler/parser.py`)
+3. Abstract Syntax Tree (`compiler/ast_nodes.py`)
+4. Semantic analysis and type checking (`compiler/semantic.py`)
+5. Code generation to Geonex bytecode (`compiler/codegen.py`) and the Geonex Virtual Machine, GVM, a stack machine with call frames (`gvm/gvm.py`). Both are written in Python for now.
 6. Standard library
 7. Tooling
 8. Self-hosting
+
+Garbage collection is not needed yet, because Python frees the memory. A mark-and-sweep garbage collector is planned for when the GVM is rewritten in C or Rust and arrays and classes arrive.
+
+The long-term goal is to write the compiler in Geonex itself, while the GVM stays in a low-level language (like `javac` and the JVM).
 
 The architecture and order of these stages may change as development continues.
 
@@ -228,10 +244,39 @@ Geonex is currently a development project and does not yet have a stable install
 
 To work on the project, clone the repository and follow the development files and examples included in the repository.
 
-To parse a Geonex file and print the parsed statements:
+To check a Geonex file (lexer, parser and semantic analysis; prints the functions and global variables):
 
 ```sh
-python geo.py path/to/file.gnx
+python geo.py check path/to/file.gnx
+```
+
+To compile and run a Geonex file:
+
+```sh
+python geo.py run path/to/file.gnx
+```
+
+Errors are printed as `Syntax error: ...`, `Semantic error: ...` or `Runtime error: ...`.
+
+Each compiler file also prints its own stage when run directly on `examples/hello.gnx`:
+
+```sh
+python compiler/lexer.py       # tokens
+python compiler/parser.py      # recognised statements
+python compiler/ast_nodes.py   # the syntax tree
+python compiler/semantic.py    # semantic check result
+python compiler/codegen.py     # bytecode
+python gvm/gvm.py              # runs the program
+```
+
+### Tests
+
+```sh
+python tests/test_parser.py
+python tests/test_semantic.py
+python tests/test_codegen.py
+python tests/test_gvm.py
+uv run --with pytest pytest -q
 ```
 
 ## Contributing
@@ -262,16 +307,16 @@ A short summary. See [`ROADMAP.md`](ROADMAP.md) for the full roadmap.
 * [x] `if` / `else`
 * [x] `while`
 * [x] `for`
-* [ ] Functions (declarations work; `void` and `return;` are missing)
-* [ ] Function calls (statement calls work; calls inside expressions do not)
-* [ ] `global` variables
+* [x] Functions
+* [x] Function calls
+* [x] `global` variables
 * [ ] Imports
-* [ ] Complete parser
-* [ ] Abstract Syntax Tree
-* [ ] Semantic analysis
-* [ ] Type checking
-* [ ] Code generation
-* [ ] Runtime / virtual machine
+* [x] Complete parser
+* [x] Abstract Syntax Tree
+* [x] Semantic analysis
+* [x] Type checking
+* [x] Code generation
+* [x] Runtime / virtual machine (Python version)
 * [ ] Standard library
 * [ ] Self-hosting
 
