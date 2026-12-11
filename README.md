@@ -14,9 +14,13 @@ Geonex has reached a working alpha (`0.1.0-alpha`).
 
 `python geo.py run file.gnx` compiles a Geonex program to bytecode and runs it on the Geonex Virtual Machine (GVM). The lexer, parser, AST, semantic analysis, code generator and GVM all exist. The compiler and the GVM are currently written in Python.
 
-Not implemented yet: imports, a standard library, arrays, `const`, `char`, objects / classes, saving bytecode to a file, a faster GVM written in C or Rust, and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
+Not implemented yet: imports, a standard library, arrays, `const`, `char`, objects / classes, a faster GVM written in C or Rust, and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
 
 This project is not production-ready yet.
+
+## Documentation
+
+The full documentation (getting started, tutorial, language reference, command line and internals) starts at [`docs/README.md`](docs/README.md).
 
 ## Current Features
 

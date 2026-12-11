@@ -12,19 +12,19 @@ and executed by the Geonex Virtual Machine (GVM). It is the contract between
   - `OP` is the instruction name (a string).
   - `arg` is at most one argument. Use `None` when there is no argument.
   - Examples: `("PUSH", 5)`, `("ADD", None)`, `("CALL", ("factorial", 1))`.
-- A program is a dict mapping function names to function objects, plus a `main`
+- A program is a dict mapping function names to function objects, plus a `<main>`
   entry for top-level code:
 
 ```python
 {
-    "main":      {"params": [],      "code": [ ... ]},
+    "<main>":    {"params": [],      "code": [ ... ]},
     "factorial": {"params": ["n"],   "code": [ ... ]},
     "greet":     {"params": ["name"],"code": [ ... ]},
 }
 ```
 
 - `params` is the ordered list of parameter names. `code` is the instruction list.
-- Top-level statements compile into `main`. `main` always ends with `HALT`.
+- Top-level statements compile into `<main>`. `<main>` always ends with `HALT`.
 
 ## 2. Instruction table
 
@@ -116,7 +116,7 @@ To keep the one-argument rule simple and explicit:
 
 | Name | Arg | Stack | Meaning |
 |---|---|---|---|
-| `HALT` | None | `[...] -> [...]` | Stop execution. Emitted at the end of `main`. |
+| `HALT` | None | `[...] -> [...]` | Stop execution. Emitted at the end of `<main>`. |
 
 ## 3. Translation examples (AST node → bytecode)
 
@@ -424,7 +424,7 @@ int add(int a, int b) {
     return a + b;
 }
 ```
-Becomes a function entry (not emitted into `main`):
+Becomes a function entry (not emitted into `<main>`):
 
 ```python
 "add": {
@@ -513,8 +513,8 @@ return;
 0: (RETURN, False)
 ```
 
-Implicit return at end of a void function (or end of `main`): codegen emits
-`(RETURN, False)` for void functions and `(HALT, None)` for `main`.
+Implicit return at end of a void function (or end of `<main>`): codegen emits
+`(RETURN, False)` for void functions and `(HALT, None)` for `<main>`.
 
 ## 4. Decisions
 
@@ -610,7 +610,7 @@ prints `Runtime error: Division by zero` (matching the style of other errors).
   `return;`, codegen emits an implicit `(RETURN, False)`.
 - A non-void function's explicit `return value;` emits the value then
   `(RETURN, True)`.
-- `main` ends with `(HALT, None)` (not RETURN).
+- `<main>` ends with `(HALT, None)` (not RETURN).
 
 ### 4.8 Local vs global resolution
 

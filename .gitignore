@@ -27,3 +27,6 @@ Desktop.ini
 # Local environment
 .env
 .env.*
+
+# documentation website (its own repository)
+website/
