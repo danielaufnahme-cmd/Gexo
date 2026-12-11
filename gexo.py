@@ -113,14 +113,32 @@ def run_file(file):
         sys.exit(result.returncode)
 
 
+def _load_tools():
+    # Imported by path too, so installs made before gexo_tools existed still work.
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import gexo_tools
+    return gexo_tools
+
+
 def main(argv):
     if len(argv) < 2:
         print("GEXO: no file to compile given")
-        print("Usage: gexo [check|build|run] <file.gx>")
-        print("       gexo run <file.gxb>")
+        gexo_tools = _load_tools()
+        gexo_tools.print_help()
         sys.exit(1)
 
     command = argv[1]
+    if command in ("help", "-h", "--help", "version", "--version", "update", "upgrade"):
+        gexo_tools = _load_tools()
+        if command in ("help", "-h", "--help"):
+            gexo_tools.print_help()
+        elif command in ("version", "--version"):
+            gexo_tools.print_version()
+        else:
+            sys.exit(gexo_tools.run_update(argv[2:]))
+        return
     if command in ("check", "build", "run"):
         if len(argv) < 3:
             print(f"GEXO: no file to {command} given")

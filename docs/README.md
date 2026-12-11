@@ -49,6 +49,7 @@ One page per topic. Each page is short and has examples with real output.
 | Page | What you get |
 |---|---|
 | [Command line](cli.md) | every `gexo.py` command and exit code |
+| [Releasing](releasing.md) | for the maintainer: how to make a release |
 | [Running and debugging](running-and-debugging.md) | running programs, reading errors, finding bugs with `println` |
 | [How it works](how-it-works.md) | lexer, parser, semantic analysis, code generation, GVM, the `.gxb` file |
 | [Gexo bytecode](language/bytecode.md) | full bytecode instruction list |

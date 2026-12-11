@@ -25,6 +25,10 @@ This project is not production-ready yet.
 * **Documentation:** [`docs/README.md`](docs/README.md) (getting started, tutorial, language reference, command line and internals)
 * **Devlog:** [`docs/devlog/`](docs/devlog/README.md) (what I worked on, day by day)
 
+## Updating
+
+Run `gexo update` for the newest release, or `gexo update --beta` for the newest development version. `gexo version` shows what you have and `gexo help` lists every command.
+
 ## Current Features
 
 What works today:

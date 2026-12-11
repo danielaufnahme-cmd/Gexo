@@ -47,8 +47,20 @@ This prints the usage text:
 
 ```text
 GEXO: no file to compile given
-Usage: gexo [check|build|run] <file.gx>
-       gexo run <file.gxb>
+Usage: gexo <command> [file]
+
+Commands:
+  check <file.gx>      lex, parse and type-check a program (nothing runs)
+  build <file.gx>      compile to bytecode and write file.gxb
+  run <file.gx>        compile and run a program
+  run <file.gxb>       run saved bytecode
+  update               update to the newest release (alias: upgrade)
+  update --beta        update to the newest development version
+  version              show version, channel, commit and install folder
+  help                 show this help
+
+Repository: https://github.com/danielaufnahme-cmd/Gexo
+Website:    https://getgexo.dev
 ```
 
 ### Without installing
@@ -63,11 +75,19 @@ On some systems the command is `python3` instead of `python`.
 
 ### Updating and removing
 
-To get the newest version, go into the `Gexo` folder and pull. The `gexo` command uses that folder, so nothing else is needed:
+To update to the newest release:
 
 ```sh
-git pull
+gexo update
 ```
+
+To try the newest development version instead (may be unstable):
+
+```sh
+gexo update --beta
+```
+
+`gexo version` shows which one you have. The update also rebuilds the VM, so Rust must be installed. It refuses to run, and changes nothing, if your clone has uncommitted changes or local commits that are not on GitHub. See [Command line](cli.md#update).
 
 To remove Gexo, delete the `.gexo` folder in your home folder:
 
