@@ -3,8 +3,8 @@
 `gexo.py` is the one entry point for checking, building and running Gexo programs.
 
 ```text
-python gexo.py [check|build|run] <file.gx>
-python gexo.py run <file.gxb>
+gexo [check|build|run] <file.gx>
+gexo run <file.gxb>
 ```
 
 Run it from the folder where you cloned Gexo, or give the full path to `gexo.py`.
@@ -21,12 +21,12 @@ Run it from the folder where you cloned Gexo, or give the full path to `gexo.py`
 `run` chooses by file name: a name ending in `.gxb` is loaded as bytecode, anything else is compiled as source.
 
 > [!NOTE]
-> `python gexo.py file.gx` with no command is the same as `check`.
+> `gexo file.gx` with no command is the same as `check`.
 
 ### check
 
 ```sh
-python gexo.py check examples/hello.gx
+gexo check examples/hello.gx
 ```
 
 ```text
@@ -38,7 +38,7 @@ global variables: {'language': 'STRING_TYPE', ...
 The two summary lines list every function with its parameter and return types and every variable declared outside functions. They are long for big programs. (The lines above are shortened.) For a small program:
 
 ```sh
-python gexo.py check add.gx
+gexo check add.gx
 ```
 
 ```text
@@ -50,7 +50,7 @@ global variables: {}
 ### run
 
 ```sh
-python gexo.py run add.gx
+gexo run add.gx
 ```
 
 ```text
@@ -60,7 +60,7 @@ python gexo.py run add.gx
 ### build
 
 ```sh
-python gexo.py build add.gx
+gexo build add.gx
 ```
 
 ```text
@@ -70,7 +70,7 @@ Built add.gxb
 The output file has the same name as the source with the extension `.gxb`. An existing file with that name is overwritten. The format is described in [How it works](how-it-works.md#the-gxb-file).
 
 ```sh
-python gexo.py run add.gxb
+gexo run add.gxb
 ```
 
 ```text

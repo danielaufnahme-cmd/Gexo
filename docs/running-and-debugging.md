@@ -7,7 +7,7 @@ How to run a Gexo program, and what to do when it doesn't work.
 Save your program in a file that ends in `.gx`, then run it from the repository root:
 
 ```sh
-python gexo.py run average.gx
+gexo run average.gx
 ```
 
 `run` checks the program, compiles it to bytecode and runs it on the GVM in one step.
@@ -15,8 +15,8 @@ python gexo.py run average.gx
 To compile once and run the result later, use `build`, then `run` the `.gxb` file:
 
 ```sh
-python gexo.py build average.gx    # writes average.gxb
-python gexo.py run average.gxb
+gexo build average.gx    # writes average.gxb
+gexo run average.gxb
 ```
 
 See [Command line](cli.md) for every command.
@@ -26,7 +26,7 @@ See [Command line](cli.md) for every command.
 `check` finds mistakes without running anything. It is the fastest way to see if a program is valid:
 
 ```sh
-python gexo.py check average.gx
+gexo check average.gx
 ```
 
 ```text
@@ -168,8 +168,8 @@ Tips:
 If you work on the compiler itself, you can see the bytecode a program compiles to. Build it, then print the `.gxb` file as a readable list:
 
 ```sh
-python gexo.py build tiny.gx
-python -c "import geo; from compiler.codegen import disassemble; print(disassemble(geo.load_bytecode('tiny.gxb')))"
+gexo build tiny.gx
+python -c "import gexo; from compiler.codegen import disassemble; print(disassemble(gexo.load_bytecode('tiny.gxb')))"
 ```
 
 For this program:

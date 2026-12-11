@@ -1,0 +1,71 @@
+# Gexo setup for Windows.
+#
+# Run it from the cloned Gexo folder in PowerShell:
+#   powershell -ExecutionPolicy Bypass -File install.ps1
+#
+# What it does:
+#   1. finds Python 3.9 or newer
+#   2. makes a private Python environment in %USERPROFILE%\.gexo\venv
+#   3. installs Gexo into it (editable: `git pull` updates Gexo)
+#   4. puts a `gexo` command in %USERPROFILE%\.gexo\bin and adds that folder to your PATH
+#
+# To remove Gexo again: delete the folder %USERPROFILE%\.gexo
+# and remove %USERPROFILE%\.gexo\bin from your user PATH.
+
+$ErrorActionPreference = "Stop"
+
+$GexoSrc = $PSScriptRoot
+$GexoHome = Join-Path $env:USERPROFILE ".gexo"
+$BinDir = Join-Path $GexoHome "bin"
+
+function Say($text) { Write-Host "gexo setup: $text" }
+function Fail($text) { Write-Host "gexo setup: $text" -ForegroundColor Red; exit 1 }
+
+# 1. Python 3.9+  (the "py" launcher first, then "python")
+$VersionCheck = "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)"
+$exe = $null
+$pyArgs = @()
+if (Get-Command py -ErrorAction SilentlyContinue) {
+    & py -3 -c $VersionCheck 2>$null
+    if ($LASTEXITCODE -eq 0) { $exe = "py"; $pyArgs = @("-3") }
+}
+if (-not $exe -and (Get-Command python -ErrorAction SilentlyContinue)) {
+    # "python" can be the Microsoft Store placeholder; the version check fails for it
+    & python -c $VersionCheck 2>$null
+    if ($LASTEXITCODE -eq 0) { $exe = "python" }
+}
+if (-not $exe) {
+    Fail "Python 3.9 or newer is needed. Install it from https://www.python.org/downloads/ (tick 'Add python.exe to PATH') and run this again."
+}
+Say ("using " + (& $exe @pyArgs --version))
+
+# 2. private environment
+& $exe @pyArgs -m venv (Join-Path $GexoHome "venv")
+if ($LASTEXITCODE -ne 0) { Fail "could not create a Python environment." }
+$VenvPython = Join-Path $GexoHome "venv\Scripts\python.exe"
+
+# 3. install Gexo
+Say "installing Gexo from $GexoSrc"
+& $VenvPython -m pip install --quiet --disable-pip-version-check --editable $GexoSrc
+if ($LASTEXITCODE -ne 0) { Fail "installing failed (pip needs an internet connection the first time)." }
+
+# 4. the gexo command: a small gexo.cmd in .gexo\bin, so only `gexo` is added to PATH
+New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+$GexoExe = Join-Path $GexoHome "venv\Scripts\gexo.exe"
+Set-Content -Path (Join-Path $BinDir "gexo.cmd") -Value "@`"$GexoExe`" %*" -Encoding ASCII
+
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (-not $UserPath) { $UserPath = "" }
+$OnPath = ($UserPath -split ";") -contains $BinDir
+if (-not $OnPath) {
+    $NewPath = if ($UserPath) { "$UserPath;$BinDir" } else { $BinDir }
+    [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
+    Say "added $BinDir to your PATH"
+}
+$env:Path = "$env:Path;$BinDir"
+
+# check
+& (Join-Path $BinDir "gexo.cmd") *> $null
+if ($LASTEXITCODE -gt 1) { Fail "the gexo command does not start." }
+Say "done. Try:  gexo run examples\hello.gx"
+if (-not $OnPath) { Say "open a new terminal first, so it finds the gexo command." }

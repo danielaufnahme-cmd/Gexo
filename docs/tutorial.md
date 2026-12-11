@@ -2,7 +2,7 @@
 
 A guided tour of Gexo. You build small programs and learn one idea at a time.
 
-Save each example in a `.gx` file and run it with `python gexo.py run file.gx`. The output shown under every example is what the program really prints. If you have not installed Gexo yet, start with [Getting started](getting-started.md).
+Save each example in a `.gx` file and run it with `gexo run file.gx`. The output shown under every example is what the program really prints. If you have not installed Gexo yet, start with [Getting started](getting-started.md).
 
 ## 1. Printing
 

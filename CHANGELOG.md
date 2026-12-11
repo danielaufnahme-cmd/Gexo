@@ -23,6 +23,8 @@ First working alpha: `python gexo.py run file.gx` compiles to bytecode and runs 
 
 ### Added
 
+* `gexo` command and one-step setup scripts: `./install.sh` (macOS, Linux) and `install.ps1` (Windows)
+
 * Initial Gexo lexer
 * Token system
 * Integer values

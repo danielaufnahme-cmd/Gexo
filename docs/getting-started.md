@@ -4,29 +4,77 @@ Install Gexo, write your first program, and learn the three commands: `check`, `
 
 ## Requirements
 
-- Python 3.9 or newer
-- Git
+- [Git](https://git-scm.com/downloads)
+- [Python](https://www.python.org/downloads/) 3.9 or newer
 
 Gexo has no other dependencies. The compiler and the virtual machine are written in Python, so there is nothing to build.
 
 ## Install
 
+Copy the two commands for your system and run them in a terminal. The first downloads Gexo, the second sets up the `gexo` command.
+
+### macOS
+
 ```sh
-git clone https://github.com/danielaufnahme-cmd/Gexo.git
-cd Gexo
-python gexo.py
+git clone https://github.com/danielaufnahme-cmd/Gexo.git && cd Gexo
+./install.sh
 ```
 
-The last command prints the usage text, which shows that everything works:
+### Linux
+
+```sh
+git clone https://github.com/danielaufnahme-cmd/Gexo.git && cd Gexo
+./install.sh
+```
+
+### Windows
+
+```powershell
+git clone https://github.com/danielaufnahme-cmd/Gexo.git; cd Gexo
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+The setup makes a private Python environment in a `.gexo` folder in your home folder, installs Gexo into it and adds the `gexo` command to your `PATH`. It does not change your system Python. When it is done, **open a new terminal** so it finds the command.
+
+### Check that it works
+
+```sh
+gexo
+```
+
+This prints the usage text:
 
 ```text
 GEXO: no file to compile given
-Usage: python gexo.py [check|build|run] <file.gx>
-       python gexo.py run <file.gxb>
+Usage: gexo [check|build|run] <file.gx>
+       gexo run <file.gxb>
 ```
 
-> [!NOTE]
-> On some systems the command is `python3` instead of `python`. Use whichever starts Python 3.9 or newer.
+### Without installing
+
+You can also run Gexo straight from the cloned folder, without the setup. Use `python gexo.py` wherever these docs say `gexo`:
+
+```sh
+python gexo.py run hello.gx
+```
+
+On some systems the command is `python3` instead of `python`.
+
+### Updating and removing
+
+To get the newest version, go into the `Gexo` folder and pull. The `gexo` command uses that folder, so nothing else is needed:
+
+```sh
+git pull
+```
+
+To remove Gexo, delete the `.gexo` folder in your home folder:
+
+```sh
+rm -rf ~/.gexo ~/.local/bin/gexo        # macOS and Linux
+```
+
+On Windows, delete `%USERPROFILE%\.gexo` and remove `%USERPROFILE%\.gexo\bin` from your user `PATH` (Settings → search "environment variables").
 
 ## Your first program
 
@@ -41,7 +89,7 @@ Gexo source files use the extension `.gx`. Statements outside any function run f
 ## Run it
 
 ```sh
-python gexo.py run hello.gx
+gexo run hello.gx
 ```
 
 ```text
@@ -55,7 +103,7 @@ Hello, Gexo!
 `check` finds errors without running the program. It also lists the functions and global variables it found.
 
 ```sh
-python gexo.py check hello.gx
+gexo check hello.gx
 ```
 
 ```text
@@ -69,7 +117,7 @@ global variables: {}
 `build` compiles the program and saves the bytecode next to the source file.
 
 ```sh
-python gexo.py build hello.gx
+gexo build hello.gx
 ```
 
 ```text
@@ -79,7 +127,7 @@ Built hello.gxb
 Run the saved bytecode. This skips the compile step:
 
 ```sh
-python gexo.py run hello.gxb
+gexo run hello.gxb
 ```
 
 ```text

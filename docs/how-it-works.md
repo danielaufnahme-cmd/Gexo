@@ -108,7 +108,7 @@ Full instruction list, argument formats and translation rules: [Gexo bytecode](l
 
 ## The .gxb file
 
-`python gexo.py build file.gx` writes `file.gxb`. It is a JSON text file. For `println("Hello, Gexo!");` it contains:
+`gexo build file.gx` writes `file.gxb`. It is a JSON text file. For `println("Hello, Gexo!");` it contains:
 
 ```json
 {
@@ -136,7 +136,7 @@ Full instruction list, argument formats and translation rules: [Gexo bytecode](l
 | `functions` | maps each function name to its `params` and its `code`. |
 | `code` | a list of `[instruction, argument]` pairs. The argument is `null` when unused. |
 
-`python gexo.py run file.gxb` loads the file and starts the GVM directly. It skips the lexer, parser, semantic check and code generator, so the type check is not repeated. Only run `.gxb` files that you built yourself or trust.
+`gexo run file.gxb` loads the file and starts the GVM directly. It skips the lexer, parser, semantic check and code generator, so the type check is not repeated. Only run `.gxb` files that you built yourself or trust.
 
 > [!NOTE]
 > The bytecode version will change when instructions change. Rebuild old `.gxb` files from source if the GVM says the version does not match.

@@ -86,8 +86,8 @@ def run_file(file):
 def main(argv):
     if len(argv) < 2:
         print("GEXO: no file to compile given")
-        print("Usage: python gexo.py [check|build|run] <file.gx>")
-        print("       python gexo.py run <file.gxb>")
+        print("Usage: gexo [check|build|run] <file.gx>")
+        print("       gexo run <file.gxb>")
         sys.exit(1)
 
     command = argv[1]
@@ -120,6 +120,11 @@ def main(argv):
     except GVMError as error:
         print(f"Runtime error: {error}")
         sys.exit(1)
+
+
+def cli():
+    # Entry point for the installed `gexo` command.
+    main(sys.argv)
 
 
 if __name__ == "__main__":

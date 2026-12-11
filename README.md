@@ -14,7 +14,7 @@ The goal of Gexo is to provide a simple, readable syntax while still being suita
 
 Gexo has reached a working alpha (`0.1.0-alpha`).
 
-`python gexo.py run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The lexer, parser, AST, semantic analysis, code generator and GVM all exist. The compiler and the GVM are currently written in Python.
+`gexo run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The lexer, parser, AST, semantic analysis, code generator and GVM all exist. The compiler and the GVM are currently written in Python.
 
 Not implemented yet: imports, a standard library, arrays, `const`, `char`, objects / classes, a faster GVM written in C or Rust, and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
 
@@ -247,27 +247,33 @@ The architecture and order of these stages may change as development continues.
 
 ## Building
 
-Gexo is currently a development project and does not yet have a stable installation or build system for end users.
+Gexo is still an early development project. To install it, clone the repository and install the `gexo` command:
 
-To work on the project, clone the repository and follow the development files and examples included in the repository.
+```sh
+git clone https://github.com/danielaufnahme-cmd/Gexo.git && cd Gexo
+./install.sh                                              # macOS and Linux
+powershell -ExecutionPolicy Bypass -File install.ps1      # Windows
+```
+
+You can also skip the install and run `python gexo.py` from the cloned folder instead of `gexo`. See [Getting started](docs/getting-started.md) for details.
 
 To check a Gexo file (lexer, parser and semantic analysis; prints the functions and global variables):
 
 ```sh
-python gexo.py check path/to/file.gx
+gexo check path/to/file.gx
 ```
 
 To compile and run a Gexo file in one step:
 
 ```sh
-python gexo.py run path/to/file.gx
+gexo run path/to/file.gx
 ```
 
 To compile a Gexo file to bytecode first and run it later (like Java's `.class` files):
 
 ```sh
-python gexo.py build path/to/file.gx    # writes path/to/file.gxb
-python gexo.py run path/to/file.gxb     # runs the bytecode on the GVM
+gexo build path/to/file.gx    # writes path/to/file.gxb
+gexo run path/to/file.gxb     # runs the bytecode on the GVM
 ```
 
 A `.gxb` file is JSON with a format name and version, so a file built by an older version is rejected with a clear message.
