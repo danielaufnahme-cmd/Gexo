@@ -70,7 +70,7 @@ class SemanticAnalyzer:
     def __init__(self):
         self.functions = {}
         self.global_variables = {}
-        self.local_variables = None
+        self.scopes = []
         self.current_function_return_type = None
 
     def analyze(self, program):
@@ -103,9 +103,16 @@ class SemanticAnalyzer:
                     "return_type": statement.return_type,
                 }
 
+    def check_block(self, body):
+        self.scopes.append({})
+        for inner in body:
+            self.check_statement(inner)
+        self.scopes.pop()
+
     def lookup_variable(self, name, node):
-        if self.local_variables is not None and name in self.local_variables:
-            return self.local_variables[name]
+        for scope in reversed(self.scopes):
+            if name in scope:
+                return scope[name]
         if name in self.global_variables:
             return self.global_variables[name]
         raise SemanticError(
@@ -259,17 +266,18 @@ class SemanticAnalyzer:
                         f"at line {node.line}, column {node.column}"
                     )
 
-            if node.is_global or self.local_variables is None:
-                target_scope = self.global_variables
+            if node.is_global or not self.scopes:
+                visible_scopes = [self.global_variables]
             else:
-                target_scope = self.local_variables
+                visible_scopes = self.scopes
 
-            if node.name in target_scope:
-                raise SemanticError(
-                    f"Variable '{node.name}' is already declared "
-                    f"at line {node.line}, column {node.column}"
-                )
-            target_scope[node.name] = node.type
+            for scope in visible_scopes:
+                if node.name in scope:
+                    raise SemanticError(
+                        f"Variable '{node.name}' is already declared "
+                        f"at line {node.line}, column {node.column}"
+                    )
+            visible_scopes[-1][node.name] = node.type
             return
 
         if isinstance(node, Assignment):
@@ -336,11 +344,9 @@ class SemanticAnalyzer:
                     f"'if' condition must be BOOL_TYPE, but got {condition_type} "
                     f"at line {node.line}, column {node.column}"
                 )
-            for inner in node.body:
-                self.check_statement(inner)
+            self.check_block(node.body)
             if node.else_body is not None:
-                for inner in node.else_body:
-                    self.check_statement(inner)
+                self.check_block(node.else_body)
             return
 
         if isinstance(node, While):
@@ -350,11 +356,11 @@ class SemanticAnalyzer:
                     f"'while' condition must be BOOL_TYPE, but got {condition_type} "
                     f"at line {node.line}, column {node.column}"
                 )
-            for inner in node.body:
-                self.check_statement(inner)
+            self.check_block(node.body)
             return
 
         if isinstance(node, For):
+            self.scopes.append({})
             self.check_statement(node.init)
             condition_type = self.check_expression(node.condition)
             if condition_type != "BOOL_TYPE":
@@ -363,23 +369,24 @@ class SemanticAnalyzer:
                     f"at line {node.line}, column {node.column}"
                 )
             self.check_statement(node.update)
-            for inner in node.body:
-                self.check_statement(inner)
+            self.check_block(node.body)
+            self.scopes.pop()
             return
 
         if isinstance(node, FunctionDef):
-            if self.local_variables is not None:
+            if self.current_function_return_type is not None:
                 raise SemanticError(
                     f"Nested functions are not allowed "
                     f"at line {node.line}, column {node.column}"
                 )
+            outer_scopes = self.scopes
             self.current_function_return_type = node.return_type
-            self.local_variables = {}
+            self.scopes = [{}]
             for param in node.parameters:
-                self.local_variables[param["name"]] = param["type"]
+                self.scopes[0][param["name"]] = param["type"]
             for inner in node.body:
                 self.check_statement(inner)
-            self.local_variables = None
+            self.scopes = outer_scopes
             self.current_function_return_type = None
             if node.return_type != "VOID_TYPE" and not self.check_return_paths(node.body):
                 raise SemanticError(
@@ -419,9 +426,10 @@ class SemanticAnalyzer:
 
 
 if __name__ == "__main__":
-    from lexer import tokens
+    from lexer import lex_example
     from parser import Parser
 
+    tokens = lex_example()
     parser = Parser(tokens)
     try:
         program = parser.parse_program()

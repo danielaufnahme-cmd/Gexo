@@ -574,8 +574,9 @@ class Parser:
 
 
 if __name__ == "__main__":
-    from lexer import tokens
+    from lexer import lex_example
 
+    tokens = lex_example()
     parser = Parser(tokens)
     try:
         program = parser.parse_program()

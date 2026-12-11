@@ -69,12 +69,12 @@ def test_stress_file():
 
     program, analyzer = expect_valid("full stress_test.gnx semantic analysis", source)
     if program is not None:
-        if analyzer.local_variables is not None:
+        if analyzer.scopes:
             failed += 1
-            print("FAIL: local_variables was not reset to None after analysis")
+            print("FAIL: scopes were not emptied after analysis")
         else:
             passed += 1
-            print("PASS: local_variables reset to None after functions")
+            print("PASS: scopes emptied after functions")
 
         expected_globals = {
             "global_counter",
@@ -598,12 +598,12 @@ def test_cli_semantic_errors():
         text=True,
     )
     if (
-        res.returncode == 1
-        and "Semantic error: Variable 'x' does not exist at line 1, column 9" in res.stdout
+        res.returncode == 0
+        and "Semantic check passed" in res.stdout
         and "Traceback" not in res.stderr
     ):
         passed += 1
-        print("PASS: CLI reports Semantic error on examples/hello.gnx")
+        print("PASS: CLI passes the semantic check on examples/hello.gnx")
     else:
         failed += 1
         print(

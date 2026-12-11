@@ -16,9 +16,6 @@ dictionary = {
     "while": "WHILE",
     "for": "FOR",
     "return": "RETURN",
-    "and": "AND",
-    "or": "OR",
-    "not": "NOT",
 }
 operators = {
     "+": "PLUS",
@@ -62,11 +59,6 @@ class Token:
         self.value = value
         self.line = line
         self.column = column
-
-
-path = os.path.join(os.path.dirname(__file__), "..", "examples", "hello.gnx")
-with open(path) as f:
-    source = f.read()
 
 
 def lex(source):
@@ -236,9 +228,14 @@ def lex(source):
     return tokens
 
 
-tokens = lex(source)
+def lex_example():
+    path = os.path.join(os.path.dirname(__file__), "..", "examples", "hello.gnx")
+    with open(path) as f:
+        source = f.read()
+    return lex(source)
 
 
 if __name__ == "__main__":
+    tokens = lex_example()
     for token in tokens:
         print(f"{token.type} {token.value!r} line {token.line} col {token.column}")

@@ -320,10 +320,11 @@ def print_statement(statement, indent=0):
 
 
 if __name__ == "__main__":
-    from lexer import tokens
+    from lexer import lex_example
     from parser import Parser
     from ast_nodes import print_statement
 
+    tokens = lex_example()
     parser = Parser(tokens)
     try:
         program = parser.parse_program()
