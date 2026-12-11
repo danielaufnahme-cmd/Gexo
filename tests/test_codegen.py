@@ -48,7 +48,7 @@ def find_ops(code, op):
 
 def test_arithmetic():
     bc = compile_source("int x = 2 + 3;")
-    code = bc["main"]["code"]
+    code = bc["<main>"]["code"]
     # expect PUSH 2, PUSH 3, ADD somewhere
     ops = [c[0] for c in code]
     assert "PUSH" in ops
@@ -77,7 +77,7 @@ def test_if_else_jump_targets():
         }
         """
     )
-    code = bc["main"]["code"]
+    code = bc["<main>"]["code"]
     # There should be a JUMP_IF_FALSE that points into the else body and a JUMP that skips else
     jumps_if_false = find_ops(code, "JUMP_IF_FALSE")
     jumps = find_ops(code, "JUMP")
@@ -99,7 +99,7 @@ def test_while_jumps_back():
         }
         """
     )
-    code = bc["main"]["code"]
+    code = bc["<main>"]["code"]
     jumps = find_ops(code, "JUMP")
     jumps_if_false = find_ops(code, "JUMP_IF_FALSE")
     assert jumps_if_false
@@ -115,7 +115,7 @@ def test_nonvoid_call_statement_gets_pop():
         add(1, 2);
         """
     )
-    code = bc["main"]["code"]
+    code = bc["<main>"]["code"]
     ops = [c[0] for c in code]
     # CALL should be followed by POP (for statement context)
     call_indices = [i for i, op in enumerate(ops) if op == "CALL"]
@@ -131,7 +131,7 @@ def test_void_call_statement_no_pop():
         ping();
         """
     )
-    code = bc["main"]["code"]
+    code = bc["<main>"]["code"]
     ops = [c[0] for c in code]
     call_indices = [i for i, op in enumerate(ops) if op == "CALL"]
     assert call_indices
@@ -147,10 +147,10 @@ def test_hello_gnx_generates():
     with open(path) as f:
         source = f.read()
     bc = compile_source(source)
-    assert "main" in bc
+    assert "<main>" in bc
     assert "factorial" in bc
     assert "run_demo" in bc
-    assert bc["main"]["code"][-1][0] == "HALT"
+    assert bc["<main>"]["code"][-1][0] == "HALT"
 
 
 def test_stress_gnx_generates():
@@ -158,9 +158,9 @@ def test_stress_gnx_generates():
     with open(path) as f:
         source = f.read()
     bc = compile_source(source)
-    assert "main" in bc
-    assert isinstance(bc["main"]["code"], list)
-    assert len(bc["main"]["code"]) > 0
+    assert "<main>" in bc
+    assert isinstance(bc["<main>"]["code"], list)
+    assert len(bc["<main>"]["code"]) > 0
 
 
 def test_factorial_shape():
@@ -186,7 +186,7 @@ def test_factorial_shape():
 
 def test_emit_println_empty():
     bc = compile_source("println();")
-    code = bc["main"]["code"]
+    code = bc["<main>"]["code"]
     assert ("PRINTLN_EMPTY", None) in code
 
 

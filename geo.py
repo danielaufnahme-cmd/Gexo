@@ -30,7 +30,7 @@ def check_file(gnx_file):
 
 
 BYTECODE_FORMAT = "gnxb"
-BYTECODE_VERSION = 1
+BYTECODE_VERSION = 2
 
 
 def build_file(gnx_file):

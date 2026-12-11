@@ -22,8 +22,8 @@ def _format_value(value):
 
 class GVM:
     def __init__(self, program, max_frames=1000):
-        if not isinstance(program, dict) or "main" not in program:
-            raise GVMError("Program must be a dict containing a 'main' function")
+        if not isinstance(program, dict) or "<main>" not in program:
+            raise GVMError("Program must be a dict containing a '<main>' function")
         self.program = program
         self.stack = []
         self.globals = {}
@@ -36,7 +36,7 @@ class GVM:
         self.globals = {}
         self.frames = []
         self.output = []
-        self._call_function("main", [])
+        self._call_function("<main>", [])
         self._execute()
         return self.output
 

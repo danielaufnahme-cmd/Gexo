@@ -187,6 +187,12 @@ def test_hello_full():
 check("full hello.gnx output", test_hello_full)
 
 expect_output(
+    "a function named main does not clash with top-level code",
+    "int main() { return 7; } println(main());",
+    "7\n",
+)
+
+expect_output(
     "global declared in a function exists before the function runs",
     "void setup() { global int bonus = 5; } println(bonus); setup(); println(bonus);",
     "0\n5\n",

@@ -89,7 +89,7 @@ class CodeGenerator:
                 self.function_return_types[stmt.name] = stmt.return_type
 
         # Compile top-level code into main.
-        self.current_function = "main"
+        self.current_function = "<main>"
         self.code = []
         self.scopes = []
 
@@ -105,7 +105,7 @@ class CodeGenerator:
             else:
                 self.generate_statement(stmt)
         self.emit("HALT")
-        self.functions["main"] = {"params": [], "code": self.code}
+        self.functions["<main>"] = {"params": [], "code": self.code}
 
         self.current_function = None
         self.code = []
