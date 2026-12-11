@@ -29,7 +29,7 @@ def run_source(source):
     return "".join(vm.output)
 
 
-def test(name, fn):
+def check(name, fn):
     global passed, failed
     try:
         fn()
@@ -44,7 +44,7 @@ def expect_output(name, source, expected):
     def fn():
         out = run_source(source)
         assert out == expected, f"expected {expected!r}, got {out!r}"
-    test(name, fn)
+    check(name, fn)
 
 
 def expect_runtime_error(name, source, msg):
@@ -54,7 +54,7 @@ def expect_runtime_error(name, source, msg):
             raise AssertionError("expected GVMError")
         except GVMError as e:
             assert msg in str(e), f"expected {msg!r} in {str(e)!r}"
-    test(name, fn)
+    check(name, fn)
 
 
 # Basic
@@ -183,7 +183,24 @@ def test_hello_full():
     assert out == HELLO_EXPECTED, f"hello.gnx output mismatch:\n--- got ---\n{out}\n--- expected ---\n{HELLO_EXPECTED}"
 
 
-test("full hello.gnx output", test_hello_full)
+check("full hello.gnx output", test_hello_full)
+
+expect_output(
+    "global declared in a function exists before the function runs",
+    "void setup() { global int bonus = 5; } println(bonus); setup(); println(bonus);",
+    "0\n5\n",
+)
+
+
+def test_stress_full():
+    path = os.path.join(ROOT_DIR, "examples", "stress_test.gnx")
+    with open(path) as f:
+        source = f.read()
+    out = run_source(source)
+    assert out == "App: Geonex\n\nlarge\nFailed check\n", f"got {out!r}"
+
+
+check("full stress_test.gnx output", test_stress_full)
 
 
 # CLI
@@ -221,9 +238,9 @@ def test_cli_runtime_error():
         os.remove(bad)
 
 
-test("CLI run hello.gnx", test_cli_run_hello)
-test("CLI check hello.gnx", test_cli_check_hello)
-test("CLI runtime error clean", test_cli_runtime_error)
+check("CLI run hello.gnx", test_cli_run_hello)
+check("CLI check hello.gnx", test_cli_check_hello)
+check("CLI runtime error clean", test_cli_runtime_error)
 
 print(f"\nResults: {passed} passed, {failed} failed")
 if failed:

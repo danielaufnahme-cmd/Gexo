@@ -92,6 +92,13 @@ class CodeGenerator:
         self.current_function = "main"
         self.code = []
         self.scopes = []
+
+        # Every global exists from the start with its default value, even one
+        # declared inside a function that has not run yet.
+        for name, var_type in self.collect_globals(program.statements, True).items():
+            self.emit("PUSH", DEFAULT_VALUES[var_type])
+            self.emit("STORE_GLOBAL", name)
+
         for stmt in program.statements:
             if isinstance(stmt, FunctionDef):
                 self.generate_function(stmt)
@@ -126,6 +133,27 @@ class CodeGenerator:
             return "global"
         self.scopes[-1].add(name)
         return "local"
+
+    def collect_globals(self, statements, top_level, found=None):
+        if found is None:
+            found = {}
+        for stmt in statements:
+            kind = type(stmt).__name__
+            if kind == "VariableDeclaration":
+                if (stmt.is_global or top_level) and stmt.name not in found:
+                    found[stmt.name] = stmt.type
+            elif kind == "FunctionDef":
+                self.collect_globals(stmt.body, False, found)
+            elif kind == "If":
+                self.collect_globals(stmt.body, False, found)
+                if stmt.else_body is not None:
+                    self.collect_globals(stmt.else_body, False, found)
+            elif kind == "While":
+                self.collect_globals(stmt.body, False, found)
+            elif kind == "For":
+                self.collect_globals([stmt.init], False, found)
+                self.collect_globals(stmt.body, False, found)
+        return found
 
     def resolve_name(self, name):
         for scope in reversed(self.scopes):

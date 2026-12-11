@@ -24,7 +24,7 @@ def compile_source(source):
     return gen.generate(program)
 
 
-def test(name, fn):
+def check(name, fn):
     global passed, failed
     try:
         fn()
@@ -191,15 +191,15 @@ def test_emit_println_empty():
 
 
 if __name__ == "__main__":
-    test("2 + 3 generates PUSH PUSH ADD", test_arithmetic)
-    test("if/else jump targets are valid", test_if_else_jump_targets)
-    test("while jumps back to condition", test_while_jumps_back)
-    test("non-void call statement gets POP", test_nonvoid_call_statement_gets_pop)
-    test("void call statement has no POP", test_void_call_statement_no_pop)
-    test("examples/hello.gnx generates", test_hello_gnx_generates)
-    test("examples/stress_test.gnx generates", test_stress_gnx_generates)
-    test("factorial has expected shape", test_factorial_shape)
-    test("println() emits PRINTLN_EMPTY", test_emit_println_empty)
+    check("2 + 3 generates PUSH PUSH ADD", test_arithmetic)
+    check("if/else jump targets are valid", test_if_else_jump_targets)
+    check("while jumps back to condition", test_while_jumps_back)
+    check("non-void call statement gets POP", test_nonvoid_call_statement_gets_pop)
+    check("void call statement has no POP", test_void_call_statement_no_pop)
+    check("examples/hello.gnx generates", test_hello_gnx_generates)
+    check("examples/stress_test.gnx generates", test_stress_gnx_generates)
+    check("factorial has expected shape", test_factorial_shape)
+    check("println() emits PRINTLN_EMPTY", test_emit_println_empty)
 
     print(f"\nResults: {passed} passed, {failed} failed")
     if failed:
