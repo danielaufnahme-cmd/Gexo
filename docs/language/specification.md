@@ -1,21 +1,21 @@
-# Geonex Language Specification
+# Gexo Language Specification
 
 ## Overview
 
-Geonex is a statically typed programming language designed to be
+Gexo is a statically typed programming language designed to be
 readable and easier to use than C++ and Java while still providing
 strong performance.
 
-Geonex programs are compiled into Geonex bytecode and executed by
-the Geonex Virtual Machine (GVM).
+Gexo programs are compiled into Gexo bytecode and executed by
+the Gexo Virtual Machine (GVM).
 
 ## Execution Model
 
-Geonex source
+Gexo source
     ↓
 Compiler
     ↓
-Geonex bytecode
+Gexo bytecode
     ↓
 GVM
     ↓

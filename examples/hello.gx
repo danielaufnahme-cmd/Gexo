@@ -1,11 +1,11 @@
-// Geonex Language Example
+// Gexo Language Example
 /*
    Showcases variables, globals, functions, recursion,
    conditionals, loops, strings, and math/logic expressions.
 */
 
 // Top-level variables and globals
-string language = "Geonex";
+string language = "Gexo";
 string version = "0.1";
 int max_count = 5;
 float bonus_rate = 1.5;

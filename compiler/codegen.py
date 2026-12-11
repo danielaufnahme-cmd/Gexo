@@ -472,7 +472,7 @@ if __name__ == "__main__":
     from compiler.parser import Parser
     from compiler.semantic import SemanticAnalyzer
 
-    path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "examples", "hello.gnx")
+    path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "examples", "hello.gx")
     with open(path, "r") as f:
         source = f.read()
     tokens = lex(source)

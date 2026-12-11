@@ -1,6 +1,6 @@
 # Globals and scope
 
-Scope decides where a name can be used. Geonex scopes follow braces `{ }`.
+Scope decides where a name can be used. Gexo scopes follow braces `{ }`.
 
 ## Local variables
 

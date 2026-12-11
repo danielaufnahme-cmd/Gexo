@@ -1,32 +1,32 @@
 # Command line
 
-`geo.py` is the one entry point for checking, building and running Geonex programs.
+`gexo.py` is the one entry point for checking, building and running Gexo programs.
 
 ```text
-python geo.py [check|build|run] <file.gnx>
-python geo.py run <file.gnxb>
+python gexo.py [check|build|run] <file.gx>
+python gexo.py run <file.gxb>
 ```
 
-Run it from the folder where you cloned Geonex, or give the full path to `geo.py`.
+Run it from the folder where you cloned Gexo, or give the full path to `gexo.py`.
 
 ## Commands
 
 | Command | Input | What it does |
 |---|---|---|
-| `check` | `file.gnx` | Lexes, parses and type-checks. Prints a summary. Nothing runs. |
-| `run` | `file.gnx` | Compiles to bytecode in memory and runs it. |
-| `build` | `file.gnx` | Compiles and writes `file.gnxb` next to the source. |
-| `run` | `file.gnxb` | Runs saved bytecode. No compile step. |
+| `check` | `file.gx` | Lexes, parses and type-checks. Prints a summary. Nothing runs. |
+| `run` | `file.gx` | Compiles to bytecode in memory and runs it. |
+| `build` | `file.gx` | Compiles and writes `file.gxb` next to the source. |
+| `run` | `file.gxb` | Runs saved bytecode. No compile step. |
 
-`run` chooses by file name: a name ending in `.gnxb` is loaded as bytecode, anything else is compiled as source.
+`run` chooses by file name: a name ending in `.gxb` is loaded as bytecode, anything else is compiled as source.
 
 > [!NOTE]
-> `python geo.py file.gnx` with no command is the same as `check`.
+> `python gexo.py file.gx` with no command is the same as `check`.
 
 ### check
 
 ```sh
-python geo.py check examples/hello.gnx
+python gexo.py check examples/hello.gx
 ```
 
 ```text
@@ -38,7 +38,7 @@ global variables: {'language': 'STRING_TYPE', ...
 The two summary lines list every function with its parameter and return types and every variable declared outside functions. They are long for big programs. (The lines above are shortened.) For a small program:
 
 ```sh
-python geo.py check add.gnx
+python gexo.py check add.gx
 ```
 
 ```text
@@ -50,7 +50,7 @@ global variables: {}
 ### run
 
 ```sh
-python geo.py run add.gnx
+python gexo.py run add.gx
 ```
 
 ```text
@@ -60,17 +60,17 @@ python geo.py run add.gnx
 ### build
 
 ```sh
-python geo.py build add.gnx
+python gexo.py build add.gx
 ```
 
 ```text
-Built add.gnxb
+Built add.gxb
 ```
 
-The output file has the same name as the source with the extension `.gnxb`. An existing file with that name is overwritten. The format is described in [How it works](how-it-works.md#the-gnxb-file).
+The output file has the same name as the source with the extension `.gxb`. An existing file with that name is overwritten. The format is described in [How it works](how-it-works.md#the-gxb-file).
 
 ```sh
-python geo.py run add.gnxb
+python gexo.py run add.gxb
 ```
 
 ```text
@@ -91,16 +91,16 @@ python geo.py run add.gnxb
 | `Syntax error: ...` | invalid code. See [Errors](reference/errors.md). |
 | `Semantic error: ...` | rule violation. |
 | `Runtime error: ...` | failure while running. |
-| `GEONEX: file 'x' not found` | the file does not exist |
-| `GEONEX: no file to compile given` | no arguments. Prints the usage text. |
-| `Runtime error: 'x' is not a valid .gnxb file` | the file is not Geonex bytecode |
-| `Runtime error: 'x' has bytecode version N, but this GVM runs version 2; build it again` | the file was built by a different version |
+| `GEXO: file 'x' not found` | the file does not exist |
+| `GEXO: no file to compile given` | no arguments. Prints the usage text. |
+| `Runtime error: 'x' is not a valid .gxb file` | the file is not Gexo bytecode |
+| `Runtime error: 'x' has bytecode version N, but this GVM runs version 3; build it again` | the file was built by a different version |
 
-If you pass a file name that does not end in `.gnxb`, it is read as source code. A file named `b1.txt` that does not exist gives `file 'b1.txt' not found`.
+If you pass a file name that does not end in `.gxb`, it is read as source code. A file named `b1.txt` that does not exist gives `file 'b1.txt' not found`.
 
 ## Running one stage alone
 
-Each stage of the compiler can be run on its own. Each one processes `examples/hello.gnx` and prints what it produced. This is for people working on the compiler. See [How it works](how-it-works.md).
+Each stage of the compiler can be run on its own. Each one processes `examples/hello.gx` and prints what it produced. This is for people working on the compiler. See [How it works](how-it-works.md).
 
 ```sh
 python compiler/lexer.py       # tokens
@@ -112,4 +112,4 @@ python gvm/gvm.py              # runs the example on the GVM
 
 Run these from the repository root.
 
-Next: [How it works](how-it-works.md)
+Next: [Running and debugging](running-and-debugging.md)

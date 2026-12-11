@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Geonex will be documented in this file.
+All notable changes to Gexo will be documented in this file.
 
 The format is based on Keep a Changelog.
 
@@ -17,11 +17,13 @@ The format is based on Keep a Changelog.
 
 ## [0.1.0-alpha] - 2026-12-11
 
-First working alpha: `python geo.py run file.gnx` compiles to bytecode and runs it on the GVM.
+First working alpha: `python gexo.py run file.gx` compiles to bytecode and runs it on the GVM.
+
+* Renamed the language from Geonex to Gexo (`gexo.py`, `.gx`, `.gxb`)
 
 ### Added
 
-* Initial Geonex lexer
+* Initial Gexo lexer
 * Token system
 * Integer values
 * Floating-point values
@@ -53,8 +55,8 @@ First working alpha: `python geo.py run file.gnx` compiles to bytecode and runs 
 * Semantic analysis: type checking, undefined variables and functions, argument count and types, return types, all paths return, `return` outside a function, nested functions, duplicate declarations
 * Block scope: each `{ }` and each `for` loop has its own scope
 * Code generator: AST to GVM bytecode (`compiler/codegen.py`)
-* Geonex Virtual Machine, a stack machine with call frames (`gvm/gvm.py`)
-* Command line: `python geo.py check file.gnx` and `python geo.py run file.gnx`
+* Gexo Virtual Machine, a stack machine with call frames (`gvm/gvm.py`)
+* Command line: `python gexo.py check file.gx` and `python gexo.py run file.gx`
 * Runtime errors for division by zero and too-deep recursion
 * Short-circuit `&&` and `||`
 * Tests: `tests/test_parser.py`, `tests/test_semantic.py`, `tests/test_codegen.py`, `tests/test_gvm.py` and pytest
@@ -81,11 +83,11 @@ Language decisions documented in `README.md` and `ROADMAP.md`:
 * `int x;` (declaration without a value) was rejected
 * `y += 5;` and `y++;` were rejected as statements
 * `void` functions and `return;` were rejected
-* A function call inside an expression failed (`int x = add(5, 10);`); `examples/hello.gnx` now parses
+* A function call inside an expression failed (`int x = add(5, 10);`); `examples/hello.gx` now parses
 * `add(5 6);` was accepted without a comma
 * A file ending right after a type (`int`) crashed with a Python `IndexError` instead of a syntax error
-* The lexer read `examples/hello.gnx` whenever it was imported
+* The lexer read `examples/hello.gx` whenever it was imported
 
 ## Version History
 
-Geonex has reached a first alpha (`0.1.0-alpha`). It has not reached an official release yet.
+Gexo has reached a first alpha (`0.1.0-alpha`). It has not reached an official release yet.

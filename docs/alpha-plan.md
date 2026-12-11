@@ -1,9 +1,9 @@
-# Geonex Alpha Plan: Steps 2, 3 and 4
+# Gexo Alpha Plan: Steps 2, 3 and 4
 
-Goal of the alpha: `python geo.py run examples/hello.gnx` prints the right output.
+Goal of the alpha: `python gexo.py run examples/hello.gx` prints the right output.
 
 ```text
-.gnx source → lexer → parser → semantic → codegen → bytecode → GVM → output
+.gx source → lexer → parser → semantic → codegen → bytecode → GVM → output
               (done)   (done)   (done)    (step 3)  (step 2)  (step 4)
 ```
 
@@ -34,7 +34,7 @@ For every instruction write: name, argument, stack before → after, meaning.
 - [x] Stop: `HALT`
 
 ### 2.3 Translate every AST node by hand
-Write one worked example (Geonex code → numbered instructions) for each:
+Write one worked example (Gexo code → numbered instructions) for each:
 - [x] `Literal`, `Identifier`
 - [x] `BinaryOp` (e.g. `2 + 3 * 4`; check the order is right)
 - [x] `UnaryOp` (`-x`, `!b`)
@@ -61,7 +61,7 @@ Write one worked example (Geonex code → numbered instructions) for each:
 - [x] Local or global: codegen decides and emits `LOAD_LOCAL` or `LOAD_GLOBAL`.
 
 ### Done when
-- [x] You can translate `factorial` and `run_demo` from `examples/hello.gnx` by hand using only your table.
+- [x] You can translate `factorial` and `run_demo` from `examples/hello.gx` by hand using only your table.
 
 ---
 
@@ -100,21 +100,21 @@ File: `compiler/codegen.py` (about 350–450 lines). Tests: `tests/test_codegen.
 - [x] `HALT` at the end of `main`
 
 ### 3.4 Output
-- [x] Add a `__main__` block that prints the instructions for `examples/hello.gnx`, like the other files do. Number each line so you can read the jumps.
+- [x] Add a `__main__` block that prints the instructions for `examples/hello.gx`, like the other files do. Number each line so you can read the jumps.
 
 ### 3.5 Tests
 - [x] `2 + 3` → `PUSH 2, PUSH 3, ADD`
 - [x] `if` / `else` jump targets point at the right instructions
 - [x] `while` jumps back to the condition
 - [x] A non-void call as a statement gets a `POP`
-- [x] `examples/hello.gnx` and `examples/stress_test.gnx` generate without errors
+- [x] `examples/hello.gx` and `examples/stress_test.gx` generate without errors
 
 ### Done when
 - [x] The printed bytecode for `factorial` matches what you wrote by hand in step 2.
 
 ---
 
-## Step 4: GVM (Geonex Virtual Machine)
+## Step 4: GVM (Gexo Virtual Machine)
 
 File: `gvm/gvm.py` (about 250–350 lines). Tests: `tests/test_gvm.py`.
 
@@ -139,7 +139,7 @@ File: `gvm/gvm.py` (about 250–350 lines). Tests: `tests/test_gvm.py`.
 - [x] `JUMP`, `JUMP_IF_FALSE`
 - [x] `CALL`: pop the arguments, make a new frame, put parameters in its locals
 - [x] `RETURN`: drop the frame, push the return value (if any) for the caller
-- [x] `PRINT`, `PRINTLN` with Geonex formatting (`true`, not `True`)
+- [x] `PRINT`, `PRINTLN` with Gexo formatting (`true`, not `True`)
 - [x] `HALT`
 
 ### 4.4 Runtime errors
@@ -147,11 +147,11 @@ File: `gvm/gvm.py` (about 250–350 lines). Tests: `tests/test_gvm.py`.
 - [x] Too-deep recursion (set a limit, e.g. 1000 frames, and give a clear message instead of a Python crash)
 - [x] Unknown instruction (a bug in codegen)
 
-### 4.5 Connect it to `geo.py`
-- [x] `python geo.py check file.gnx` → what it does today (semantic check)
-- [x] `python geo.py run file.gnx` → lexer → parser → semantic → codegen → GVM
+### 4.5 Connect it to `gexo.py`
+- [x] `python gexo.py check file.gx` → what it does today (semantic check)
+- [x] `python gexo.py run file.gx` → lexer → parser → semantic → codegen → GVM
 - [x] Catch `GVMError` and print `Runtime error: ...` like the other errors
-- [x] `gvm/gvm.py` gets its own `__main__` that runs `examples/hello.gnx`, like the other files
+- [x] `gvm/gvm.py` gets its own `__main__` that runs `examples/hello.gx`, like the other files
 
 ### 4.6 Tests
 - [x] `println(2 + 3);` prints `5`
@@ -163,10 +163,10 @@ File: `gvm/gvm.py` (about 250–350 lines). Tests: `tests/test_gvm.py`.
 - [x] Globals changed inside a function stay changed
 - [x] `&&` does not run its right side when the left side is false
 - [x] Division by zero gives a clean `Runtime error`
-- [x] Full run of `examples/hello.gnx` matches a saved expected output
+- [x] Full run of `examples/hello.gx` matches a saved expected output
 
 ### Done when
-- [x] `python geo.py run examples/hello.gnx` prints the right output.
+- [x] `python gexo.py run examples/hello.gx` prints the right output.
 
 ---
 

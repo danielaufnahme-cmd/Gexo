@@ -1,6 +1,6 @@
 # Errors
 
-Geonex reports problems in three stages. An error stops the program and the process exits with code 1.
+Gexo reports problems in three stages. An error stops the program and the process exits with code 1.
 
 | Message starts with | Stage | When |
 |---|---|---|
@@ -12,7 +12,7 @@ Syntax and semantic errors are found before the program starts, so a program wit
 
 ## Syntax errors
 
-The code is not valid Geonex.
+The code is not valid Gexo.
 
 ```java
 int x = 5
@@ -113,6 +113,6 @@ There are two runtime errors in the alpha:
 - `Division by zero`: `/` or `%` with a zero right side.
 - `Maximum call depth exceeded`: more than 1000 nested calls, usually endless recursion.
 
-Running a damaged or outdated `.gnxb` file also gives a `Runtime error:`. See [Command line](../cli.md).
+Running a damaged or outdated `.gxb` file also gives a `Runtime error:`. See [Command line](../cli.md).
 
-Next: [Command line](../cli.md)
+Next: [Gexo compared to Python, Java and C++](../compared-to-other-languages.md)

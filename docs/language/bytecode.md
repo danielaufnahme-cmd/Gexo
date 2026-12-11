@@ -1,7 +1,7 @@
-# Geonex Bytecode
+# Gexo Bytecode
 
-This document defines the bytecode format used by the Geonex compiler (codegen)
-and executed by the Geonex Virtual Machine (GVM). It is the contract between
+This document defines the bytecode format used by the Gexo compiler (codegen)
+and executed by the Gexo Virtual Machine (GVM). It is the contract between
 `compiler/codegen.py` and `gvm/gvm.py`.
 
 ## 1. Basic model
@@ -124,42 +124,42 @@ Notation: `IP: (OP, arg)`.
 
 ### 3.1 Literal / Identifier
 
-```gnx
+```java
 5
 ```
 ```
 0: (PUSH, 5)
 ```
 
-```gnx
+```java
 1.5
 ```
 ```
 0: (PUSH, 1.5)
 ```
 
-```gnx
+```java
 "hi"
 ```
 ```
 0: (PUSH, "hi")
 ```
 
-```gnx
+```java
 true
 ```
 ```
 0: (PUSH, True)
 ```
 
-```gnx
+```java
 x        // when x is a local
 ```
 ```
 0: (LOAD_LOCAL, "x")
 ```
 
-```gnx
+```java
 total_runs   // when total_runs is global
 ```
 ```
@@ -168,7 +168,7 @@ total_runs   // when total_runs is global
 
 ### 3.2 BinaryOp
 
-```gnx
+```java
 2 + 3 * 4
 ```
 ```
@@ -183,7 +183,7 @@ codegen just walks it (left, right, op).
 
 ### 3.3 UnaryOp
 
-```gnx
+```java
 -x
 ```
 ```
@@ -191,7 +191,7 @@ codegen just walks it (left, right, op).
 1: (NEG, None)
 ```
 
-```gnx
+```java
 !b
 ```
 ```
@@ -201,7 +201,7 @@ codegen just walks it (left, right, op).
 
 ### 3.4 VariableDeclaration
 
-```gnx
+```java
 int x = 5;
 ```
 ```
@@ -209,7 +209,7 @@ int x = 5;
 1: (STORE_LOCAL, "x")     (or STORE_GLOBAL for top-level/global)
 ```
 
-```gnx
+```java
 int x;          // no initializer -> default
 ```
 ```
@@ -219,7 +219,7 @@ int x;          // no initializer -> default
 
 Defaults (see 4.1): `int -> 0`, `float -> 0.0`, `string -> ""`, `bool -> False`.
 
-```gnx
+```java
 global int total_runs = 0;
 ```
 ```
@@ -229,7 +229,7 @@ global int total_runs = 0;
 
 ### 3.5 Assignment
 
-```gnx
+```java
 x = 10;
 ```
 ```
@@ -237,7 +237,7 @@ x = 10;
 1: (STORE_LOCAL, "x")
 ```
 
-```gnx
+```java
 x += 3;
 ```
 ```
@@ -252,7 +252,7 @@ The operator is applied as `(current <op> value)`.
 
 ### 3.6 Increment
 
-```gnx
+```java
 x++;
 ```
 ```
@@ -262,7 +262,7 @@ x++;
 3: (STORE_LOCAL, "x")
 ```
 
-```gnx
+```java
 x--;
 ```
 ```
@@ -274,7 +274,7 @@ x--;
 
 ### 3.7 Print
 
-```gnx
+```java
 print(x);
 ```
 ```
@@ -282,7 +282,7 @@ print(x);
 1: (PRINT, None)
 ```
 
-```gnx
+```java
 println(x);
 ```
 ```
@@ -290,7 +290,7 @@ println(x);
 1: (PRINTLN, None)
 ```
 
-```gnx
+```java
 println();
 ```
 ```
@@ -299,7 +299,7 @@ println();
 
 ### 3.8 If / else if / else
 
-```gnx
+```java
 if (a > 0) {
     println(a);
 }
@@ -315,7 +315,7 @@ if (a > 0) {
 ```
 (target 7 is the index of the next instruction after the body; patch after emitting body)
 
-```gnx
+```java
 if (a > 0) {
     println(a);
 } else {
@@ -335,7 +335,7 @@ if (a > 0) {
 9: ... (next)
 ```
 
-```gnx
+```java
 if (a < 0) {
     println("neg");
 } else if (a == 0) {
@@ -370,7 +370,7 @@ how the parser already represents it), so it compiles naturally by the same rule
 
 ### 3.9 While
 
-```gnx
+```java
 while (n > 0) {
     n--;
 }
@@ -390,7 +390,7 @@ while (n > 0) {
 
 ### 3.10 For
 
-```gnx
+```java
 for (int i = 0; i < 3; i++) {
     println(i);
 }
@@ -419,7 +419,7 @@ semantic does).
 
 ### 3.11 FunctionDef
 
-```gnx
+```java
 int add(int a, int b) {
     return a + b;
 }
@@ -441,7 +441,7 @@ Becomes a function entry (not emitted into `<main>`):
 Parameters are bound to locals by `CALL` (see 4.6). No extra STORE instructions
 are emitted for parameters.
 
-```gnx
+```java
 void greet(string name) {
     println(name);
 }
@@ -461,7 +461,7 @@ void greet(string name) {
 
 As an expression:
 
-```gnx
+```java
 int x = add(2, 3);
 ```
 ```
@@ -476,7 +476,7 @@ right-to-left, so it must reverse to bind correctly (see 4.6).
 
 As a statement (non-void result discarded):
 
-```gnx
+```java
 add(2, 3);
 ```
 ```
@@ -488,7 +488,7 @@ add(2, 3);
 
 As a statement (void, nothing to discard):
 
-```gnx
+```java
 greet("hi");
 ```
 ```
@@ -498,7 +498,7 @@ greet("hi");
 
 ### 3.13 Return
 
-```gnx
+```java
 return 5;
 ```
 ```
@@ -506,7 +506,7 @@ return 5;
 1: (RETURN, True)
 ```
 
-```gnx
+```java
 return;
 ```
 ```
@@ -584,7 +584,7 @@ prints `Runtime error: Division by zero` (matching the style of other errors).
 - `bool`: print `true` / `false` (lowercase), not Python's `True`/`False`.
 - `int`: print the decimal value (`5`).
 - `float`: print Python's default float string for now (`1.5`, `3.0` prints as
-  `3.0` in Geonex examples we control; use `str()` on the Python float but
+  `3.0` in Gexo examples we control; use `str()` on the Python float but
   normalize so whole-number floats keep a `.0` is acceptable — simplest rule:
   use `str(value)` and if it looks like an int-like float from a float literal
   context, Python already gives `3.5`; for `3.0` Python gives `3.0`. Accept
@@ -633,12 +633,12 @@ prints `Runtime error: Division by zero` (matching the style of other errors).
 - A block cannot redeclare a name already declared in an outer block of the same
   function; a local may share a name with a global.
 
-## 5. Worked end-to-end: `factorial` and `run_demo` (from `examples/hello.gnx`)
+## 5. Worked end-to-end: `factorial` and `run_demo` (from `examples/hello.gx`)
 
 ### factorial
 
 Source:
-```gnx
+```java
 int factorial(int n) {
     if (n <= 1) {
         return 1;
@@ -676,7 +676,7 @@ recursive CALL.
 ### run_demo
 
 Source:
-```gnx
+```java
 void run_demo(int limit) {
     int sum = 0;
 

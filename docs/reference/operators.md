@@ -111,7 +111,7 @@ println("Geo" + "nex");
 ```
 
 ```text
-Geonex
+Gexo
 ```
 
 ```java

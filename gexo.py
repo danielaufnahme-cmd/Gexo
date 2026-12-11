@@ -20,8 +20,8 @@ def compile_source(source):
     return program, analyzer, bytecode
 
 
-def check_file(gnx_file):
-    with open(gnx_file, "r") as f:
+def check_file(gx_file):
+    with open(gx_file, "r") as f:
         source = f.read()
     _, analyzer, _ = compile_source(source)
     print("Semantic check passed")
@@ -29,36 +29,36 @@ def check_file(gnx_file):
     print(f"global variables: {analyzer.global_variables}")
 
 
-BYTECODE_FORMAT = "gnxb"
-BYTECODE_VERSION = 2
+BYTECODE_FORMAT = "gxb"
+BYTECODE_VERSION = 3
 
 
-def build_file(gnx_file):
-    with open(gnx_file, "r") as f:
+def build_file(gx_file):
+    with open(gx_file, "r") as f:
         source = f.read()
     _, _, bytecode = compile_source(source)
-    gnxb_file = os.path.splitext(gnx_file)[0] + ".gnxb"
+    gxb_file = os.path.splitext(gx_file)[0] + ".gxb"
     data = {
         "format": BYTECODE_FORMAT,
         "version": BYTECODE_VERSION,
         "functions": bytecode,
     }
-    with open(gnxb_file, "w") as f:
+    with open(gxb_file, "w") as f:
         json.dump(data, f, indent=1)
-    print(f"Built {gnxb_file}")
+    print(f"Built {gxb_file}")
 
 
-def load_bytecode(gnxb_file):
-    with open(gnxb_file, "r") as f:
+def load_bytecode(gxb_file):
+    with open(gxb_file, "r") as f:
         try:
             data = json.load(f)
         except json.JSONDecodeError:
-            raise GVMError(f"'{gnxb_file}' is not a valid .gnxb file")
+            raise GVMError(f"'{gxb_file}' is not a valid .gxb file")
     if not isinstance(data, dict) or data.get("format") != BYTECODE_FORMAT:
-        raise GVMError(f"'{gnxb_file}' is not a valid .gnxb file")
+        raise GVMError(f"'{gxb_file}' is not a valid .gxb file")
     if data.get("version") != BYTECODE_VERSION:
         raise GVMError(
-            f"'{gnxb_file}' has bytecode version {data.get('version')}, "
+            f"'{gxb_file}' has bytecode version {data.get('version')}, "
             f"but this GVM runs version {BYTECODE_VERSION}; build it again"
         )
     functions = data["functions"]
@@ -73,7 +73,7 @@ def load_bytecode(gnxb_file):
 
 
 def run_file(file):
-    if file.endswith(".gnxb"):
+    if file.endswith(".gxb"):
         bytecode = load_bytecode(file)
     else:
         with open(file, "r") as f:
@@ -85,31 +85,31 @@ def run_file(file):
 
 def main(argv):
     if len(argv) < 2:
-        print("GEONEX: no file to compile given")
-        print("Usage: python geo.py [check|build|run] <file.gnx>")
-        print("       python geo.py run <file.gnxb>")
+        print("GEXO: no file to compile given")
+        print("Usage: python gexo.py [check|build|run] <file.gx>")
+        print("       python gexo.py run <file.gxb>")
         sys.exit(1)
 
     command = argv[1]
     if command in ("check", "build", "run"):
         if len(argv) < 3:
-            print(f"GEONEX: no file to {command} given")
+            print(f"GEXO: no file to {command} given")
             sys.exit(1)
-        gnx_file = argv[2]
+        gx_file = argv[2]
     else:
-        # Legacy: python geo.py file.gnx => check
+        # Legacy: python gexo.py file.gx => check
         command = "check"
-        gnx_file = argv[1]
+        gx_file = argv[1]
 
     try:
         if command == "run":
-            run_file(gnx_file)
+            run_file(gx_file)
         elif command == "build":
-            build_file(gnx_file)
+            build_file(gx_file)
         else:
-            check_file(gnx_file)
+            check_file(gx_file)
     except FileNotFoundError:
-        print(f"GEONEX: file '{gnx_file}' not found")
+        print(f"GEXO: file '{gx_file}' not found")
         sys.exit(1)
     except SyntaxError as error:
         print(f"Syntax error: {error}")

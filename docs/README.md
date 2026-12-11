@@ -1,8 +1,8 @@
-# Geonex documentation
+# Gexo documentation
 
-Official documentation for the Geonex programming language, version `0.1.0-alpha`.
+Official documentation for the Gexo programming language, version `0.1.0-alpha`.
 
-Geonex is a statically typed hobby language with a simple, readable syntax. Programs are compiled to bytecode and run on the Geonex Virtual Machine (GVM). The compiler and GVM are written in Python.
+Gexo is a statically typed hobby language with a simple, readable syntax. Programs are compiled to bytecode and run on the Gexo Virtual Machine (GVM). The compiler and GVM are written in Python.
 
 ```java
 int square(int n) {
@@ -26,6 +26,7 @@ for (int i = 1; i <= 3; i++) {
 |---|---|
 | [Getting started](getting-started.md) | install, first program, `check`, `build`, `run` |
 | [Tutorial](tutorial.md) | a guided tour that builds small programs step by step |
+| [Compared to Python, Java and C++](compared-to-other-languages.md) | what is the same and what is different |
 
 ## Language reference
 
@@ -47,14 +48,15 @@ One page per topic. Each page is short and has examples with real output.
 
 | Page | What you get |
 |---|---|
-| [Command line](cli.md) | every `geo.py` command and exit code |
-| [How it works](how-it-works.md) | lexer, parser, semantic analysis, code generation, GVM, the `.gnxb` file |
-| [Geonex bytecode](language/bytecode.md) | full bytecode instruction list |
+| [Command line](cli.md) | every `gexo.py` command and exit code |
+| [Running and debugging](running-and-debugging.md) | running programs, reading errors, finding bugs with `println` |
+| [How it works](how-it-works.md) | lexer, parser, semantic analysis, code generation, GVM, the `.gxb` file |
+| [Gexo bytecode](language/bytecode.md) | full bytecode instruction list |
 | [Roadmap and limits](roadmap-and-limits.md) | what is not in the alpha yet |
 
 ## Conventions
 
-- Code is shown in `java`-highlighted blocks, because GitHub does not highlight Geonex. The code is Geonex, not Java.
+- Code is shown in `java`-highlighted blocks, because GitHub does not highlight Gexo. The code is Gexo, not Java.
 - The block after an example, labelled `text`, is the real output of the program.
 - Shell commands are in `sh` blocks.
 - Every page ends with a `Next:` link.

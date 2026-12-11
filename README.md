@@ -1,18 +1,20 @@
-# Geonex
+# Gexo
+
+> Gexo was called Geonex until December 2026. Website: https://getgexo.dev
 
 > [!NOTE]
 > this project is made by me only me danielaufnahme-cmd
 > the other account geonixsoftware is my seconde account
 
-Geonex is a programming language designed to combine the readability of Python with the structure and performance-oriented design of languages such as Java and C++.
+Gexo is a programming language designed to combine the readability of Python with the structure and performance-oriented design of languages such as Java and C++.
 
-The goal of Geonex is to provide a simple, readable syntax while still being suitable for building real software.
+The goal of Gexo is to provide a simple, readable syntax while still being suitable for building real software.
 
 ## Project Status
 
-Geonex has reached a working alpha (`0.1.0-alpha`).
+Gexo has reached a working alpha (`0.1.0-alpha`).
 
-`python geo.py run file.gnx` compiles a Geonex program to bytecode and runs it on the Geonex Virtual Machine (GVM). The lexer, parser, AST, semantic analysis, code generator and GVM all exist. The compiler and the GVM are currently written in Python.
+`python gexo.py run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The lexer, parser, AST, semantic analysis, code generator and GVM all exist. The compiler and the GVM are currently written in Python.
 
 Not implemented yet: imports, a standard library, arrays, `const`, `char`, objects / classes, a faster GVM written in C or Rust, and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
 
@@ -20,7 +22,8 @@ This project is not production-ready yet.
 
 ## Documentation
 
-The full documentation (getting started, tutorial, language reference, command line and internals) starts at [`docs/README.md`](docs/README.md).
+* **Documentation:** [`docs/README.md`](docs/README.md) (getting started, tutorial, language reference, command line and internals)
+* **Devlog:** [`docs/devlog/`](docs/devlog/README.md) (what I worked on, day by day)
 
 ## Current Features
 
@@ -52,7 +55,7 @@ What works today:
 
 Example:
 
-```gnx
+```java
 int age = 14;
 float height = 1.80;
 string name = "Daniel";
@@ -69,14 +72,14 @@ Every variable has a fixed declared type: `int`, `float`, `string` or `bool`.
 
 A variable does not have to be given a value when it is declared.
 
-```gnx
+```java
 int x;          // valid: declared without a value
 int y = 5;      // valid
 x = 10;         // valid
 x = "hello";    // type error: x is an int
 ```
 
-Geonex does not use Python-style dynamic types. A variable keeps the type it was declared with.
+Gexo does not use Python-style dynamic types. A variable keeps the type it was declared with.
 
 A variable declared without a value gets a default: `0` for `int`, `0.0` for `float`, `""` for `string` and `false` for `bool`.
 
@@ -88,7 +91,7 @@ Each `{ }` block and each `for` loop has its own scope. A block cannot redeclare
 
 Functions have explicit return types. `void` means the function returns nothing.
 
-```gnx
+```java
 int add(int a, int b) {
     return a + b;
 }
@@ -102,7 +105,7 @@ A `void` function may use `return;` to exit early. A non-void function must retu
 
 A function call can be used as a statement or inside an expression:
 
-```gnx
+```java
 add(5, 10);
 int result = add(5, 10);
 println(add(5, 10));
@@ -115,13 +118,13 @@ Semantic analysis checks the return types, the number and types of arguments, th
 
 Global variables must be marked with `global`. A variable is not global unless it is marked.
 
-```gnx
+```java
 global int y = 20;
 ```
 
 Every global exists from the start of the program with its default value, even one declared inside a function that has not run yet. Its `= value` runs when the declaration is reached.
 
-```gnx
+```java
 void setup() {
     global int bonus = 5;
 }
@@ -135,9 +138,9 @@ Whether `global` declarations may appear only at the top of a file has not been 
 
 ### Boolean logic
 
-Geonex uses symbols for boolean logic:
+Gexo uses symbols for boolean logic:
 
-```gnx
+```java
 if (x == 5 && y > 2) {
     println("valid");
 }
@@ -147,13 +150,13 @@ if (!done || ready) {
 }
 ```
 
-`and`, `or` and `not` are not Geonex operators. `&&` and `||` are short-circuit: the right side is not evaluated if the left side already decides the result.
+`and`, `or` and `not` are not Gexo operators. `&&` and `||` are short-circuit: the right side is not evaluated if the left side already decides the result.
 
 ### Conditions
 
-Geonex does not use Python-style truthiness. A condition must be a `bool`.
+Gexo does not use Python-style truthiness. A condition must be a `bool`.
 
-```gnx
+```java
 bool ready = true;
 int count = 3;
 
@@ -165,15 +168,15 @@ Non-boolean conditions are rejected by type checking.
 
 ### Imports
 
-Geonex will support several kinds of imports. Each import ends with a semicolon.
+Gexo will support several kinds of imports. Each import ends with a semicolon.
 
-```gnx
-import math;            // Geonex module (no .gnx extension needed)
+```java
+import math;            // Gexo module (no .gx extension needed)
 import earnings.json;   // data file
 import py.math;         // Python module, through the py namespace
 ```
 
-More data formats (and Python libraries such as `py.numpy` or `py.pandas`) may be supported later. How Python code is run from Geonex has not been decided yet.
+More data formats (and Python libraries such as `py.numpy` or `py.pandas`) may be supported later. How Python code is run from Gexo has not been decided yet.
 
 * Imports: **not implemented yet**
 
@@ -189,7 +192,7 @@ These are intentionally not part of the language yet:
 
 ## Language Goals
 
-Geonex is being designed with the following goals:
+Gexo is being designed with the following goals:
 
 * Readable syntax
 * Simple language design
@@ -203,9 +206,9 @@ Geonex is being designed with the following goals:
 
 ## Example
 
-A basic Geonex program looks like this:
+A basic Gexo program looks like this:
 
-```gnx
+```java
 int add(int a, int b) {
     return a + b;
 }
@@ -223,7 +226,7 @@ The syntax is still being developed, so examples may change as the language evol
 
 ## Development
 
-Geonex is currently being developed from the ground up.
+Gexo is currently being developed from the ground up.
 
 The development process, and where each stage lives:
 
@@ -231,47 +234,47 @@ The development process, and where each stage lives:
 2. Parser (`compiler/parser.py`)
 3. Abstract Syntax Tree (`compiler/ast_nodes.py`)
 4. Semantic analysis and type checking (`compiler/semantic.py`)
-5. Code generation to Geonex bytecode (`compiler/codegen.py`) and the Geonex Virtual Machine, GVM, a stack machine with call frames (`gvm/gvm.py`). Both are written in Python for now.
+5. Code generation to Gexo bytecode (`compiler/codegen.py`) and the Gexo Virtual Machine, GVM, a stack machine with call frames (`gvm/gvm.py`). Both are written in Python for now.
 6. Standard library
 7. Tooling
 8. Self-hosting
 
 Garbage collection is not needed yet, because Python frees the memory. A mark-and-sweep garbage collector is planned for when the GVM is rewritten in C or Rust and arrays and classes arrive.
 
-The long-term goal is to write the compiler in Geonex itself, while the GVM stays in a low-level language (like `javac` and the JVM).
+The long-term goal is to write the compiler in Gexo itself, while the GVM stays in a low-level language (like `javac` and the JVM).
 
 The architecture and order of these stages may change as development continues.
 
 ## Building
 
-Geonex is currently a development project and does not yet have a stable installation or build system for end users.
+Gexo is currently a development project and does not yet have a stable installation or build system for end users.
 
 To work on the project, clone the repository and follow the development files and examples included in the repository.
 
-To check a Geonex file (lexer, parser and semantic analysis; prints the functions and global variables):
+To check a Gexo file (lexer, parser and semantic analysis; prints the functions and global variables):
 
 ```sh
-python geo.py check path/to/file.gnx
+python gexo.py check path/to/file.gx
 ```
 
-To compile and run a Geonex file in one step:
+To compile and run a Gexo file in one step:
 
 ```sh
-python geo.py run path/to/file.gnx
+python gexo.py run path/to/file.gx
 ```
 
-To compile a Geonex file to bytecode first and run it later (like Java's `.class` files):
+To compile a Gexo file to bytecode first and run it later (like Java's `.class` files):
 
 ```sh
-python geo.py build path/to/file.gnx    # writes path/to/file.gnxb
-python geo.py run path/to/file.gnxb     # runs the bytecode on the GVM
+python gexo.py build path/to/file.gx    # writes path/to/file.gxb
+python gexo.py run path/to/file.gxb     # runs the bytecode on the GVM
 ```
 
-A `.gnxb` file is JSON with a format name and version, so a file built by an older version is rejected with a clear message.
+A `.gxb` file is JSON with a format name and version, so a file built by an older version is rejected with a clear message.
 
 Errors are printed as `Syntax error: ...`, `Semantic error: ...` or `Runtime error: ...`.
 
-Each compiler file also prints its own stage when run directly on `examples/hello.gnx`:
+Each compiler file also prints its own stage when run directly on `examples/hello.gx`:
 
 ```sh
 python compiler/lexer.py       # tokens
@@ -294,19 +297,19 @@ uv run --with pytest pytest -q
 
 ## Contributing
 
-Geonex is currently primarily a personal development project, but contributions, ideas, bug reports, and discussions may be welcome as the project develops.
+Gexo is currently primarily a personal development project, but contributions, ideas, bug reports, and discussions may be welcome as the project develops.
 
 Before contributing major changes, please open an issue to discuss the proposed change.
 
 ## License
 
-Geonex is licensed under the Apache License 2.0.
+Gexo is licensed under the Apache License 2.0.
 
 See the `LICENSE` file for the complete license text.
 
 ## Disclaimer
 
-Geonex is experimental software and is provided for development and educational purposes. It is not currently intended for production use.
+Gexo is experimental software and is provided for development and educational purposes. It is not currently intended for production use.
 
 ## Roadmap
 
@@ -335,4 +338,4 @@ A short summary. See [`ROADMAP.md`](ROADMAP.md) for the full roadmap.
 
 ## About
 
-Geonex is being built as an independent programming language project with the long-term goal of becoming a complete, usable programming language and development ecosystem.
+Gexo is being built as an independent programming language project with the long-term goal of becoming a complete, usable programming language and development ecosystem.

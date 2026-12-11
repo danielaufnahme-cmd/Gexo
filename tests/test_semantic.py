@@ -63,11 +63,11 @@ def expect_semantic_error(name, source, expected_message):
 
 def test_stress_file():
     global passed, failed
-    stress_path = os.path.join(ROOT_DIR, "examples", "stress_test.gnx")
+    stress_path = os.path.join(ROOT_DIR, "examples", "stress_test.gx")
     with open(stress_path, "r") as f:
         source = f.read()
 
-    program, analyzer = expect_valid("full stress_test.gnx semantic analysis", source)
+    program, analyzer = expect_valid("full stress_test.gx semantic analysis", source)
     if program is not None:
         if analyzer.scopes:
             failed += 1
@@ -189,7 +189,7 @@ def test_valid_semantics():
     expect_valid(
         "string concatenation with + and +=",
         """
-        string greeting = "Hello, " + "Geonex";
+        string greeting = "Hello, " + "Gexo";
         greeting += "!";
         println(greeting);
         """,
@@ -561,13 +561,13 @@ def test_cli_semantic_errors():
     ]
 
     for name, code, expected_output in broken_cases:
-        with tempfile.NamedTemporaryFile("w", suffix=".gnx", delete=False) as tmp:
+        with tempfile.NamedTemporaryFile("w", suffix=".gx", delete=False) as tmp:
             tmp.write(code)
             tmp_path = tmp.name
 
         try:
             res = subprocess.run(
-                [sys.executable, "geo.py", tmp_path],
+                [sys.executable, "gexo.py", tmp_path],
                 cwd=ROOT_DIR,
                 capture_output=True,
                 text=True,
@@ -590,9 +590,9 @@ def test_cli_semantic_errors():
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
 
-    hello_path = os.path.join(ROOT_DIR, "examples", "hello.gnx")
+    hello_path = os.path.join(ROOT_DIR, "examples", "hello.gx")
     res = subprocess.run(
-        [sys.executable, "geo.py", hello_path],
+        [sys.executable, "gexo.py", hello_path],
         cwd=ROOT_DIR,
         capture_output=True,
         text=True,
@@ -603,11 +603,11 @@ def test_cli_semantic_errors():
         and "Traceback" not in res.stderr
     ):
         passed += 1
-        print("PASS: CLI passes the semantic check on examples/hello.gnx")
+        print("PASS: CLI passes the semantic check on examples/hello.gx")
     else:
         failed += 1
         print(
-            f"FAIL: CLI on hello.gnx -> rc={res.returncode}, "
+            f"FAIL: CLI on hello.gx -> rc={res.returncode}, "
             f"stdout={res.stdout!r}, stderr={res.stderr!r}"
         )
 

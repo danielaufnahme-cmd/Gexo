@@ -189,21 +189,21 @@ def expect_syntax_error(name, source, expected_message):
 
 def test_stress_file():
     global passed, failed
-    stress_path = os.path.join(ROOT_DIR, "examples", "stress_test.gnx")
+    stress_path = os.path.join(ROOT_DIR, "examples", "stress_test.gx")
     with open(stress_path, "r") as f:
         source = f.read()
 
-    program, _ = expect_valid("full stress_test.gnx program", source)
+    program, _ = expect_valid("full stress_test.gx program", source)
     if program is not None:
         seen_classes = set()
         check_ast_node(program, seen_classes)
         missing_classes = ALL_AST_CLASSES - seen_classes
         if not missing_classes:
             passed += 1
-            print("PASS: stress_test.gnx covers all 15 AST node classes")
+            print("PASS: stress_test.gx covers all 15 AST node classes")
         else:
             failed += 1
-            print(f"FAIL: missing AST classes in stress_test.gnx: {missing_classes}")
+            print(f"FAIL: missing AST classes in stress_test.gx: {missing_classes}")
 
 
 def test_valid_syntax_and_ast():
@@ -297,28 +297,28 @@ def test_broken_eof_and_syntax():
 
 def test_cli_execution():
     global passed, failed
-    stress_path = os.path.join(ROOT_DIR, "examples", "stress_test.gnx")
+    stress_path = os.path.join(ROOT_DIR, "examples", "stress_test.gx")
 
     result = subprocess.run(
-        [sys.executable, "geo.py", stress_path],
+        [sys.executable, "gexo.py", stress_path],
         cwd=ROOT_DIR,
         capture_output=True,
         text=True,
     )
     if result.returncode == 0 and "Traceback" not in result.stderr and len(result.stdout.strip()) > 0:
         passed += 1
-        print("PASS: CLI succeeds on stress_test.gnx")
+        print("PASS: CLI succeeds on stress_test.gx")
     else:
         failed += 1
-        print(f"FAIL: CLI on stress_test.gnx -> rc={result.returncode}, stderr={result.stderr}")
+        print(f"FAIL: CLI on stress_test.gx -> rc={result.returncode}, stderr={result.stderr}")
 
-    with tempfile.NamedTemporaryFile("w", suffix=".gnx", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile("w", suffix=".gx", delete=False) as tmp:
         tmp.write("int x = ;\n")
         tmp_path = tmp.name
 
     try:
         res = subprocess.run(
-            [sys.executable, "geo.py", tmp_path],
+            [sys.executable, "gexo.py", tmp_path],
             cwd=ROOT_DIR,
             capture_output=True,
             text=True,

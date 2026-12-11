@@ -223,6 +223,6 @@ Semantic error: Nested functions are not allowed at line 2, column 5
 
 ## Top-level code
 
-Statements outside any function run in order, from top to bottom. That is where a Geonex program starts. See [Globals and scope](globals-and-scope.md).
+Statements outside any function run in order, from top to bottom. That is where a Gexo program starts. See [Globals and scope](globals-and-scope.md).
 
 Next: [Globals and scope](globals-and-scope.md)

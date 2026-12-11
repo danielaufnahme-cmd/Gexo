@@ -1,4 +1,4 @@
-// Geonex Parser Stress Test
+// Gexo Parser Stress Test
 /*
    Tests top-level declarations, globals, local scopes,
    recursion, forward calls, loops, conditionals, and expressions.
@@ -7,7 +7,7 @@
 global int global_counter = 0;
 int max_limit = 10;
 float pi_approx = 3.14;
-string app_name = "Geonex";
+string app_name = "Gexo";
 bool running = true;
 int uninitialized_top;
 

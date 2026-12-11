@@ -1,28 +1,28 @@
 # Getting started
 
-Install Geonex, write your first program, and learn the three commands: `check`, `build` and `run`.
+Install Gexo, write your first program, and learn the three commands: `check`, `build` and `run`.
 
 ## Requirements
 
 - Python 3.9 or newer
 - Git
 
-Geonex has no other dependencies. The compiler and the virtual machine are written in Python, so there is nothing to build.
+Gexo has no other dependencies. The compiler and the virtual machine are written in Python, so there is nothing to build.
 
 ## Install
 
 ```sh
-git clone https://github.com/danielaufnahme-cmd/Geonex.git
-cd Geonex
-python geo.py
+git clone https://github.com/danielaufnahme-cmd/Gexo.git
+cd Gexo
+python gexo.py
 ```
 
 The last command prints the usage text, which shows that everything works:
 
 ```text
-GEONEX: no file to compile given
-Usage: python geo.py [check|build|run] <file.gnx>
-       python geo.py run <file.gnxb>
+GEXO: no file to compile given
+Usage: python gexo.py [check|build|run] <file.gx>
+       python gexo.py run <file.gxb>
 ```
 
 > [!NOTE]
@@ -30,32 +30,32 @@ Usage: python geo.py [check|build|run] <file.gnx>
 
 ## Your first program
 
-Create a file named `hello.gnx`:
+Create a file named `hello.gx`:
 
 ```java
-println("Hello, Geonex!");
+println("Hello, Gexo!");
 ```
 
-Geonex source files use the extension `.gnx`. Statements outside any function run from top to bottom, so a one-line file is a complete program.
+Gexo source files use the extension `.gx`. Statements outside any function run from top to bottom, so a one-line file is a complete program.
 
 ## Run it
 
 ```sh
-python geo.py run hello.gnx
+python gexo.py run hello.gx
 ```
 
 ```text
-Hello, Geonex!
+Hello, Gexo!
 ```
 
-`run` compiles the file to bytecode and runs it on the Geonex Virtual Machine (GVM).
+`run` compiles the file to bytecode and runs it on the Gexo Virtual Machine (GVM).
 
 ## Check it
 
 `check` finds errors without running the program. It also lists the functions and global variables it found.
 
 ```sh
-python geo.py check hello.gnx
+python gexo.py check hello.gx
 ```
 
 ```text
@@ -69,21 +69,21 @@ global variables: {}
 `build` compiles the program and saves the bytecode next to the source file.
 
 ```sh
-python geo.py build hello.gnx
+python gexo.py build hello.gx
 ```
 
 ```text
-Built hello.gnxb
+Built hello.gxb
 ```
 
 Run the saved bytecode. This skips the compile step:
 
 ```sh
-python geo.py run hello.gnxb
+python gexo.py run hello.gxb
 ```
 
 ```text
-Hello, Geonex!
+Hello, Gexo!
 ```
 
 ## A slightly bigger program
@@ -104,7 +104,7 @@ for (int i = 1; i <= 3; i++) {
 9
 ```
 
-If you make a mistake, Geonex tells you where:
+If you make a mistake, Gexo tells you where:
 
 ```java
 int x = "hello";

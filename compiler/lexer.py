@@ -229,7 +229,7 @@ def lex(source):
 
 
 def lex_example():
-    path = os.path.join(os.path.dirname(__file__), "..", "examples", "hello.gnx")
+    path = os.path.join(os.path.dirname(__file__), "..", "examples", "hello.gx")
     with open(path) as f:
         source = f.read()
     return lex(source)

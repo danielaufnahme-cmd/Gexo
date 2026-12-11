@@ -142,8 +142,8 @@ def test_void_call_statement_no_pop():
             assert not (i + 1 < len(ops) and ops[i + 1] == "POP")
 
 
-def test_hello_gnx_generates():
-    path = os.path.join(ROOT_DIR, "examples", "hello.gnx")
+def test_hello_gx_generates():
+    path = os.path.join(ROOT_DIR, "examples", "hello.gx")
     with open(path) as f:
         source = f.read()
     bc = compile_source(source)
@@ -153,8 +153,8 @@ def test_hello_gnx_generates():
     assert bc["<main>"]["code"][-1][0] == "HALT"
 
 
-def test_stress_gnx_generates():
-    path = os.path.join(ROOT_DIR, "examples", "stress_test.gnx")
+def test_stress_gx_generates():
+    path = os.path.join(ROOT_DIR, "examples", "stress_test.gx")
     with open(path) as f:
         source = f.read()
     bc = compile_source(source)
@@ -196,8 +196,8 @@ if __name__ == "__main__":
     check("while jumps back to condition", test_while_jumps_back)
     check("non-void call statement gets POP", test_nonvoid_call_statement_gets_pop)
     check("void call statement has no POP", test_void_call_statement_no_pop)
-    check("examples/hello.gnx generates", test_hello_gnx_generates)
-    check("examples/stress_test.gnx generates", test_stress_gnx_generates)
+    check("examples/hello.gx generates", test_hello_gx_generates)
+    check("examples/stress_test.gx generates", test_stress_gx_generates)
     check("factorial has expected shape", test_factorial_shape)
     check("println() emits PRINTLN_EMPTY", test_emit_println_empty)
 

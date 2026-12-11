@@ -2,7 +2,7 @@
 
 What the `0.1.0-alpha` cannot do yet, and what comes next.
 
-Geonex is a hobby project and the alpha is early. Everything on this page can change. The detailed plan is in [`ROADMAP.md`](../ROADMAP.md) and the history is in [`CHANGELOG.md`](../CHANGELOG.md).
+Gexo is a hobby project and the alpha is early. Everything on this page can change. The detailed plan is in [`ROADMAP.md`](../ROADMAP.md) and the history is in [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Not in the alpha
 
@@ -21,7 +21,7 @@ Geonex is a hobby project and the alpha is early. Everything on this page can ch
 | Mixed `int`/`float` assignment (`float f = 2;`) | an error, by design for now |
 | Garbage collector | not needed yet, because Python manages memory |
 | A GVM written in C or Rust | planned |
-| Self-hosting (Geonex compiler written in Geonex) | long-term goal |
+| Self-hosting (Gexo compiler written in Gexo) | long-term goal |
 
 ## Current limits
 
@@ -35,13 +35,13 @@ These behave in ways you should know about.
 - **No printing of several values** in one `print` call.
 - **Only 1000 nested calls.** Deeper recursion is a runtime error.
 - **Speed.** The GVM is a Python program, so it is slow. A faster VM is on the roadmap.
-- **`.gnxb` files are not checked again.** Do not run untrusted ones.
+- **`.gxb` files are not checked again.** Do not run untrusted ones.
 
-## Where Geonex is going
+## Where Gexo is going
 
 The language aims to combine the readability of Python with the structure of Java and C++. Planned steps, roughly in order:
 
-1. Imports and modules, including Geonex files, data files and Python modules.
+1. Imports and modules, including Gexo files, data files and Python modules.
 2. A standard library.
 3. Arrays, `const`, `char` and classes.
 4. A faster GVM in C or Rust, with a garbage collector.

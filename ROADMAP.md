@@ -1,6 +1,6 @@
-# Geonex Roadmap
+# Gexo Roadmap
 
-This roadmap describes the planned development of Geonex.
+This roadmap describes the planned development of Gexo.
 
 The roadmap may change as the language develops.
 
@@ -20,11 +20,11 @@ The roadmap may change as the language develops.
 * [x] Add basic lexer error handling
 * [x] Add `//` and `/* */` comments
 * [x] Add `&&`, `||` and `!` operators
-* [x] Remove the `and`, `or` and `not` keywords (Geonex uses `&&`, `||`, `!`)
+* [x] Remove the `and`, `or` and `not` keywords (Gexo uses `&&`, `||`, `!`)
 * [x] Add the `void` keyword
 * [x] Add the `global` keyword
 * [ ] Add the `import` keyword
-* [x] Stop the lexer from reading `examples/hello.gnx` when it is imported
+* [x] Stop the lexer from reading `examples/hello.gx` when it is imported
 
 ## Phase 2 — Parser
 
@@ -103,14 +103,14 @@ The roadmap may change as the language develops.
 ## Phase 5 — Execution
 
 * [x] Decide final execution architecture
-* [x] Design Geonex runtime
+* [x] Design Gexo runtime
 * [ ] Design memory management
 * [x] Implement runtime values
 * [x] Implement execution of expressions
 * [x] Implement execution of statements
 * [x] Implement function execution
 * [ ] Implement standard runtime functionality
-* [ ] Import Geonex modules (`import math;` finds `math.gnx`)
+* [ ] Import Gexo modules (`import math;` finds `math.gx`)
 * [ ] Import data files (`import earnings.json;`)
 * [ ] Import Python modules through the `py` namespace (`import py.math;`)
 
@@ -126,8 +126,8 @@ The roadmap may change as the language develops.
 
 ## Phase 7 — Tooling
 
-* [ ] Geonex command-line interface
-* [ ] Geonex formatter
+* [ ] Gexo command-line interface
+* [ ] Gexo formatter
 * [ ] Better error messages
 * [ ] Project/package system
 * [ ] Documentation tooling
@@ -143,10 +143,10 @@ The roadmap may change as the language develops.
 
 ## Phase 9 — Self-Hosting
 
-* [ ] Implement more Geonex tooling in Geonex
-* [ ] Implement Geonex standard library in Geonex where practical
-* [ ] Begin implementing compiler/runtime components in Geonex
-* [ ] Build Geonex using Geonex
+* [ ] Implement more Gexo tooling in Gexo
+* [ ] Implement Gexo standard library in Gexo where practical
+* [ ] Begin implementing compiler/runtime components in Gexo
+* [ ] Build Gexo using Gexo
 * [ ] Reduce dependence on the original implementation
 
 ## Phase 10 — Stable Release
@@ -159,7 +159,7 @@ The roadmap may change as the language develops.
 * [ ] Performance testing
 * [ ] Security review
 * [ ] Release candidate
-* [ ] Geonex 1.0
+* [ ] Gexo 1.0
 
 ## Future Language Features
 

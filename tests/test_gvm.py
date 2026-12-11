@@ -155,9 +155,9 @@ expect_output(
 expect_runtime_error("division by zero", "int x = 1 / 0;", "Division by zero")
 expect_runtime_error("mod by zero", "int x = 1 % 0;", "Division by zero")
 
-# Full hello.gnx
+# Full hello.gx
 HELLO_EXPECTED = """\
-> Welcome to Geonex 0.1
+> Welcome to Gexo 0.1
 --------------------
 sum: 7
 value: 40
@@ -177,14 +177,14 @@ Done
 
 
 def test_hello_full():
-    path = os.path.join(ROOT_DIR, "examples", "hello.gnx")
+    path = os.path.join(ROOT_DIR, "examples", "hello.gx")
     with open(path) as f:
         source = f.read()
     out = run_source(source)
-    assert out == HELLO_EXPECTED, f"hello.gnx output mismatch:\n--- got ---\n{out}\n--- expected ---\n{HELLO_EXPECTED}"
+    assert out == HELLO_EXPECTED, f"hello.gx output mismatch:\n--- got ---\n{out}\n--- expected ---\n{HELLO_EXPECTED}"
 
 
-check("full hello.gnx output", test_hello_full)
+check("full hello.gx output", test_hello_full)
 
 expect_output(
     "a function named main does not clash with top-level code",
@@ -200,20 +200,20 @@ expect_output(
 
 
 def test_stress_full():
-    path = os.path.join(ROOT_DIR, "examples", "stress_test.gnx")
+    path = os.path.join(ROOT_DIR, "examples", "stress_test.gx")
     with open(path) as f:
         source = f.read()
     out = run_source(source)
-    assert out == "App: Geonex\n\nlarge\nFailed check\n", f"got {out!r}"
+    assert out == "App: Gexo\n\nlarge\nFailed check\n", f"got {out!r}"
 
 
-check("full stress_test.gnx output", test_stress_full)
+check("full stress_test.gx output", test_stress_full)
 
 
 # CLI
 def test_cli_run_hello():
     res = subprocess.run(
-        [sys.executable, "geo.py", "run", "examples/hello.gnx"],
+        [sys.executable, "gexo.py", "run", "examples/hello.gx"],
         cwd=ROOT_DIR, capture_output=True, text=True,
     )
     assert res.returncode == 0, res.stderr + res.stdout
@@ -222,7 +222,7 @@ def test_cli_run_hello():
 
 def test_cli_check_hello():
     res = subprocess.run(
-        [sys.executable, "geo.py", "check", "examples/hello.gnx"],
+        [sys.executable, "gexo.py", "check", "examples/hello.gx"],
         cwd=ROOT_DIR, capture_output=True, text=True,
     )
     assert res.returncode == 0
@@ -230,12 +230,12 @@ def test_cli_check_hello():
 
 
 def test_cli_runtime_error():
-    bad = os.path.join(ROOT_DIR, "_tmp_bad.gnx")
+    bad = os.path.join(ROOT_DIR, "_tmp_bad.gx")
     with open(bad, "w") as f:
         f.write("int x = 1 / 0;\n")
     try:
         res = subprocess.run(
-            [sys.executable, "geo.py", "run", bad],
+            [sys.executable, "gexo.py", "run", bad],
             cwd=ROOT_DIR, capture_output=True, text=True,
         )
         assert res.returncode == 1
@@ -245,47 +245,47 @@ def test_cli_runtime_error():
         os.remove(bad)
 
 
-def test_cli_build_and_run_gnxb():
+def test_cli_build_and_run_gxb():
     with tempfile.TemporaryDirectory() as folder:
-        gnx = os.path.join(folder, "hello.gnx")
-        with open(os.path.join(ROOT_DIR, "examples", "hello.gnx")) as f:
+        gx = os.path.join(folder, "hello.gx")
+        with open(os.path.join(ROOT_DIR, "examples", "hello.gx")) as f:
             source = f.read()
-        with open(gnx, "w") as f:
+        with open(gx, "w") as f:
             f.write(source)
         res = subprocess.run(
-            [sys.executable, "geo.py", "build", gnx],
+            [sys.executable, "gexo.py", "build", gx],
             cwd=ROOT_DIR, capture_output=True, text=True,
         )
         assert res.returncode == 0, res.stdout
-        gnxb = os.path.join(folder, "hello.gnxb")
-        assert os.path.exists(gnxb)
+        gxb = os.path.join(folder, "hello.gxb")
+        assert os.path.exists(gxb)
         res = subprocess.run(
-            [sys.executable, "geo.py", "run", gnxb],
+            [sys.executable, "gexo.py", "run", gxb],
             cwd=ROOT_DIR, capture_output=True, text=True,
         )
         assert res.returncode == 0, res.stdout
         assert res.stdout == HELLO_EXPECTED, f"got {res.stdout!r}"
 
 
-def test_cli_run_invalid_gnxb():
+def test_cli_run_invalid_gxb():
     with tempfile.TemporaryDirectory() as folder:
-        bad = os.path.join(folder, "bad.gnxb")
+        bad = os.path.join(folder, "bad.gxb")
         with open(bad, "w") as f:
             f.write("not bytecode")
         res = subprocess.run(
-            [sys.executable, "geo.py", "run", bad],
+            [sys.executable, "gexo.py", "run", bad],
             cwd=ROOT_DIR, capture_output=True, text=True,
         )
         assert res.returncode == 1
-        assert "is not a valid .gnxb file" in res.stdout
+        assert "is not a valid .gxb file" in res.stdout
         assert "Traceback" not in res.stderr
 
 
-check("CLI run hello.gnx", test_cli_run_hello)
-check("CLI check hello.gnx", test_cli_check_hello)
+check("CLI run hello.gx", test_cli_run_hello)
+check("CLI check hello.gx", test_cli_check_hello)
 check("CLI runtime error clean", test_cli_runtime_error)
-check("CLI build then run hello.gnxb", test_cli_build_and_run_gnxb)
-check("CLI rejects invalid .gnxb", test_cli_run_invalid_gnxb)
+check("CLI build then run hello.gxb", test_cli_build_and_run_gxb)
+check("CLI rejects invalid .gxb", test_cli_run_invalid_gxb)
 
 print(f"\nResults: {passed} passed, {failed} failed")
 if failed:

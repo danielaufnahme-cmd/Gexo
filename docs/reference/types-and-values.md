@@ -1,6 +1,6 @@
 # Types and values
 
-Geonex has four value types. Every variable, parameter and return value has one of them.
+Gexo has four value types. Every variable, parameter and return value has one of them.
 
 ## Summary
 
@@ -66,12 +66,12 @@ Floats are binary floating-point numbers, so `0.1 + 0.2` is not exactly `0.3`.
 A `string` is text between double quotes. Single quotes are not supported.
 
 ```java
-string name = "Geonex";
+string name = "Gexo";
 println("Hello, " + name);
 ```
 
 ```text
-Hello, Geonex
+Hello, Gexo
 ```
 
 Rules for string literals:
@@ -100,7 +100,7 @@ Strings can be joined with `+` and compared with `==` and `!=`. See [Operators](
 
 ## bool
 
-A `bool` is `true` or `false`. Conditions in `if`, `while` and `for` must be `bool`. Geonex has no "truthy" values.
+A `bool` is `true` or `false`. Conditions in `if`, `while` and `for` must be `bool`. Gexo has no "truthy" values.
 
 ```java
 bool done = false;

@@ -1,8 +1,8 @@
 # Tutorial
 
-A guided tour of Geonex. You build small programs and learn one idea at a time.
+A guided tour of Gexo. You build small programs and learn one idea at a time.
 
-Save each example in a `.gnx` file and run it with `python geo.py run file.gnx`. The output shown under every example is what the program really prints. If you have not installed Geonex yet, start with [Getting started](getting-started.md).
+Save each example in a `.gx` file and run it with `python gexo.py run file.gx`. The output shown under every example is what the program really prints. If you have not installed Gexo yet, start with [Getting started](getting-started.md).
 
 ## 1. Printing
 
@@ -24,7 +24,7 @@ Every statement ends with a semicolon.
 
 ## 2. Values and variables
 
-Geonex has four types: `int`, `float`, `string` and `bool`. A variable has a type, a name and a value.
+Gexo has four types: `int`, `float`, `string` and `bool`. A variable has a type, a name and a value.
 
 ```java
 int age = 14;
@@ -45,7 +45,7 @@ Daniel
 true
 ```
 
-The type of a variable never changes. This is what "statically typed" means: Geonex checks types **before** the program runs.
+The type of a variable never changes. This is what "statically typed" means: Gexo checks types **before** the program runs.
 
 ```java
 int age = 14;
@@ -193,12 +193,12 @@ void banner(string text) {
     println("=====");
 }
 
-banner("Geonex");
+banner("Gexo");
 ```
 
 ```text
 =====
-Geonex
+Gexo
 =====
 ```
 
@@ -309,7 +309,7 @@ primes below 30:
 
 ## 9. Reading errors
 
-Geonex reports the kind of error, the problem, and the line and column.
+Gexo reports the kind of error, the problem, and the line and column.
 
 ```java
 int total = 0;

@@ -84,7 +84,7 @@ println(s);
 ```
 
 ```text
-Geonex
+Gexo
 ```
 
 > [!IMPORTANT]
