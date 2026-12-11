@@ -234,7 +234,7 @@ The development process, and where each stage lives:
 2. Parser (`compiler/parser.py`)
 3. Abstract Syntax Tree (`compiler/ast_nodes.py`)
 4. Semantic analysis and type checking (`compiler/semantic.py`)
-5. Code generation to Gexo bytecode (`compiler/codegen.py`) and the Gexo Virtual Machine, GVM, a stack machine with call frames (`gvm/src/main.rs`). The compiler is written in Python, the GVM in Rust.
+5. Code generation to Gexo bytecode (`compiler/codegen.py`) and the Gexo Virtual Machine, GVM, a typed register machine (`gvm/src/main.rs`). The compiler is written in Python, the GVM in Rust.
 6. Standard library
 7. Tooling
 8. Self-hosting

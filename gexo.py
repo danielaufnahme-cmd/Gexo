@@ -36,7 +36,7 @@ def check_file(gx_file):
 
 
 BYTECODE_FORMAT = "gxb"
-BYTECODE_VERSION = 3
+BYTECODE_VERSION = 4
 
 
 def build_file(gx_file):

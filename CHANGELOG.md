@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Changed
+
+* GVM is now a register machine with typed and combined instructions (bytecode version 4): 3-7x faster than the first Rust GVM; rebuild old `.gxb` files.
+
 ### Planned
 
 * Imports

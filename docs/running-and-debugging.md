@@ -181,18 +181,15 @@ println(x);
 
 ```text
 <main>():
-    0: (PUSH, 0)
-    1: (STORE_GLOBAL, 'x')
-    2: (PUSH, 2)
-    3: (PUSH, 3)
-    4: (ADD)
-    5: (STORE_GLOBAL, 'x')
-    6: (LOAD_GLOBAL, 'x')
-    7: (PRINTLN)
-    8: (HALT)
+  registers: 2 (r0=x)
+    0: (LOAD_CONST, (0, 0))
+    1: (LOAD_CONST, (1, 2))
+    2: (ADD_INT_K, (0, 1, 3))
+    3: (PRINTLN, 0)
+    4: (HALT)
 ```
 
-The first two lines set every global to its default value before the program starts. See [How it works](how-it-works.md) for what each instruction does.
+The GVM is a register machine: `r0` is the variable `x`, `r1` is a temporary. The first line sets the global `x` to its default value before the program starts. `ADD_INT_K 0, 1, 3` means "r0 = r1 + 3, as whole numbers". See [Gexo bytecode](language/bytecode.md) for every instruction.
 
 Each stage of the compiler can also be run on its own to see its output. See [Running one stage alone](cli.md#running-one-stage-alone).
 

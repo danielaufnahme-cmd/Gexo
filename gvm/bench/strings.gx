@@ -1,0 +1,19 @@
+// Strings: 100000 strings of 100 pieces each, built with += and compared.
+int strings() {
+    string target = "";
+    for (int k = 0; k < 100; k++) {
+        target += "ab";
+    }
+    int same = 0;
+    for (int r = 0; r < 100000; r++) {
+        string s = "";
+        for (int k = 0; k < 100; k++) {
+            s += "ab";
+        }
+        if (s == target) {
+            same++;
+        }
+    }
+    return same;
+}
+println(strings());

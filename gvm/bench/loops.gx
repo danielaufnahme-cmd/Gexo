@@ -1,0 +1,11 @@
+// Nested int loops: 50 million inner iterations with % and +.
+int loops() {
+    int total = 0;
+    for (int i = 0; i < 5000; i++) {
+        for (int j = 0; j < 10000; j++) {
+            total = total + (i + j) % 7;
+        }
+    }
+    return total;
+}
+println(loops());

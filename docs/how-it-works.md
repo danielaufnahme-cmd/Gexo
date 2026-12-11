@@ -80,29 +80,50 @@ Because this stage runs before anything executes, type mistakes are found before
 
 The code generator turns the checked AST into **bytecode**: a flat list of small instructions for each function. The top-level statements become a function named `<main>`. The `<` and `>` make sure it can never clash with a Gexo function, because Gexo names can't contain them.
 
-For the program above, the generated code is (shown in a simplified form; `RETURN` really carries a flag, `True` when it returns a value, and `CALL` carries the pair `('add', 2)`):
+Each function gets numbered **registers** (`r0`, `r1`, ...): first its parameters and variables, then temporaries. The code generator also knows every type, so it picks a typed instruction: `ADD_INT` for two ints, `ADD_FLOAT` for floats, `CONCAT` for strings. For the program above, the generated code is (shown as `python compiler/codegen.py file.gx` prints it):
 
 ```text
 add(a, b):
-    0: LOAD_LOCAL a
-    1: LOAD_LOCAL b
-    2: ADD
-    3: RETURN
+  registers: 3 (r0=a, r1=b)
+    0: (ADD_INT, [2, 0, 1])          r2 = r0 + r1
+    1: (RETURN, 2)                   return r2
 <main>():
-    0: PUSH 2
-    1: PUSH 3
-    2: CALL add, 2
-    3: PRINTLN
-    4: HALT
+  registers: 2
+    0: (LOAD_CONST, [0, 2])          r0 = 2
+    1: (LOAD_CONST, [1, 3])          r1 = 3
+    2: (CALL, ['add', 0, 2, 0])      r0 = add(r0, r1)
+    3: (PRINTLN, 0)                  println(r0)
+    4: (HALT)
 ```
 
 ## 5. The GVM
 
-The Gexo Virtual Machine (GVM) runs bytecode. It is a **stack machine** with call frames: instructions take their inputs from a stack and push their result back. `PUSH 2`, `PUSH 3` puts both numbers on the stack. `CALL add, 2` makes a new frame, moves two values into the parameters `a` and `b`, and runs `add`. `ADD` takes the top two values and pushes their sum. `RETURN` returns to the caller with the result on the stack, and `PRINTLN` prints it.
+The Gexo Virtual Machine (GVM) runs bytecode. It is a **register machine** with call frames, like Lua's: an instruction reads and writes numbered registers directly. `LOAD_CONST` puts 2 and 3 into registers 0 and 1. `CALL add` makes those two registers the first registers of `add`, so they already are its parameters `a` and `b`. `ADD_INT` adds two registers into a third, `RETURN` hands the result back into the caller's register 0, and `PRINTLN` prints it.
 
-The GVM raises the `Runtime error`s: division by zero and call depth above 1000.
+The GVM raises the `Runtime error`s: division by zero, integer overflow and call depth above 1000.
 
-The compiler is written in Python, the GVM in Rust. `gexo run file.gx` compiles in Python and hands the bytecode to the GVM program `gvm`. Before running, the GVM turns every name into a number: variables become numbered slots and calls point straight at the function, so the main loop never looks up a name. That makes it about 50 times faster than the first GVM, which was written in Python.
+The compiler is written in Python, the GVM in Rust. `gexo run file.gx` compiles in Python and hands the bytecode to the GVM program `gvm`. Before running, the GVM turns every name into a number (calls point straight at the function), checks every register and jump, and proves that every typed instruction gets the right type. Then its main loop needs no name lookups, no bounds checks and no type checks.
+
+Why it is fast:
+
+- **Registers instead of a stack.** `x = x + 1` is one instruction (`ADD_INT_K [x, x, 1]`) instead of four pushes and pops.
+- **Typed instructions.** `ADD_INT` only adds two ints; the GVM never has to find out what kind of `+` it is.
+- **Combined instructions** for common pairs: compare-and-jump (`if (i < 10)`), count-and-jump at the end of a `for` loop, maths with a constant (`x * 2`, `s += "ab"`).
+- **No copying on calls.** Arguments are computed straight into the registers the called function uses as its parameters.
+- **Strings grow in place.** `s += "x"` adds to the end of `s` when nothing else uses that string.
+
+Timing (`python gvm/bench/run.py --python`, AMD Ryzen 9 7900X, best of several runs):
+
+| Benchmark (`gvm/bench/`) | First Rust GVM (stack) | Rust GVM now | Python 3.14 |
+|---|---|---|---|
+| `fib`: `fib(32)`, 7 million calls | 0.26 s | 0.075 s | 0.17 s |
+| `loops`: 50 million loop rounds with `%` and `+` | 2.44 s | 0.33 s | 2.07 s |
+| `floats`: 10 million rounds of float maths | 1.32 s | 0.21 s | 1.01 s |
+| `strings`: 10 million `s += "ab"` | 0.49 s | 0.076 s | 0.21 s |
+| `calls`: 10 million small calls | 0.72 s | 0.12 s | 0.39 s |
+| `globals`: 20 million rounds in top-level code | 1.30 s | 0.19 s | 1.56 s |
+
+So the GVM is now 3 to 7 times faster than the first Rust GVM, 2 to 8 times faster than the same program written in Python, and a few hundred times faster than the very first GVM, which was written in Python.
 
 Values are numbers, booleans and strings, and Rust frees a string as soon as nothing uses it, so Gexo needs no garbage collector yet.
 
@@ -115,15 +136,18 @@ Full instruction list, argument formats and translation rules: [Gexo bytecode](l
 ```json
 {
  "format": "gxb",
- "version": 2,
+ "version": 4,
  "functions": {
   "<main>": {
    "params": [],
+   "locals": [],
+   "registers": 1,
    "code": [
-    ["PUSH", "Hello, Gexo!"],
-    ["PRINTLN", null],
+    ["LOAD_CONST", [0, "Hello, Gexo!"]],
+    ["PRINTLN", 0],
     ["HALT", null]
-   ]
+   ],
+   "globals": 0
   }
  }
 }
@@ -134,9 +158,9 @@ Full instruction list, argument formats and translation rules: [Gexo bytecode](l
 | Field | Meaning |
 |---|---|
 | `format` | always `"gxb"`. Anything else is rejected. |
-| `version` | the bytecode version, currently `1`. A different number is rejected. |
-| `functions` | maps each function name to its `params` and its `code`. |
-| `code` | a list of `[instruction, argument]` pairs. The argument is `null` when unused. |
+| `version` | the bytecode version, currently `4`. A different number is rejected. |
+| `functions` | maps each function name to its `params`, `locals` (names of the first registers), number of `registers` and its `code`. `<main>` also says how many `globals` it has. |
+| `code` | a list of `[instruction, argument]` pairs. The argument is `null` when unused, a register number, or a list. |
 
 `gexo run file.gxb` loads the file and starts the GVM directly. It skips the lexer, parser, semantic check and code generator, so the type check is not repeated. Only run `.gxb` files that you built yourself or trust.
 

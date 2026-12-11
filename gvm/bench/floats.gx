@@ -1,0 +1,14 @@
+// Float maths: 10 million iterations, int and float mixed.
+float series() {
+    float sum = 0.0;
+    float x = 1.0;
+    for (int i = 1; i <= 10000000; i++) {
+        sum += 1.0 / (i * 2.0 - 1.0);
+        x = x * 0.999999 + 0.000001;
+        if (i % 2 == 0) {
+            sum -= 0.5 / i;
+        }
+    }
+    return sum + x;
+}
+println(series());

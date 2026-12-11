@@ -236,6 +236,103 @@ expect_runtime_error("int overflow", "int x = 9223372036854775807; println(x + 1
 expect_runtime_error("too deep recursion", "int f(int n) { return f(n + 1); } println(f(0));", "Maximum call depth exceeded")
 
 
+# Register GVM: every instruction family
+expect_output("int with constants", "int a = 7; println(a + 2); println(a - 2); println(a * 3); println(a / 2); println(a % 4); println(10 - a);", "9\n5\n21\n3\n3\n3\n")
+expect_output("int with registers", "int a = -7; int b = 2; println(a + b); println(a - b); println(a * b); println(a / b); println(a % b);", "-5\n-9\n-14\n-3\n-1\n")
+expect_output("float with constants", "float x = 3.0; println(x + 0.5); println(x - 0.5); println(x * 0.5); println(x / 0.5); println(1.5 - x); println(1.5 / x);", "3.5\n2.5\n1.5\n6.0\n-1.5\n0.5\n")
+expect_output("float with registers", "float x = 3.0; float y = -2.0; println(x + y); println(x - y); println(x * y); println(x / y); println(x % y); println(-x);", "1.0\n5.0\n-6.0\n-1.5\n-1.0\n-3.0\n")
+expect_output("int mixed into float", "int i = 3; float f = 0.25; println(i * f); println(f + i); println(i < f); println(i == 3.0);", "0.75\n3.25\nfalse\ntrue\n")
+expect_output("compare int", "int a = 1; int b = 2; println(a < b); println(a > b); println(a <= 1); println(b >= 3); println(a == 1); println(a != b);", "true\nfalse\ntrue\nfalse\ntrue\ntrue\n")
+expect_output("compare string and bool", 'string s = "x"; bool t = true; println(s == "x"); println(s != "x"); println(t == false);', "true\nfalse\nfalse\n")
+expect_output("string append in place keeps copies apart", 'string a = "x"; string b = a; a += "y"; a += "z"; println(b); println(a); a = a + a; println(a);', "x\nxyz\nxyzxyz\n")
+expect_output("string append in a loop", 'string s = ""; for (int i = 0; i < 1000; i++) { s += "ab"; } println(s == "ab" + s); string t = ""; for (int i = 0; i < 3; i++) { t = t + "ab"; } println(t);', "false\nababab\n")
+expect_output("and/or in values and conditions", "bool a = true; bool b = false; println(a && b); println(a || b); if (a && !b) { println(1); } while (b || false) { println(2); }", "false\ntrue\n1\n")
+expect_output("counting loops up and down", "int n = 3; for (int i = 0; i <= n; i++) { print(i); } for (int i = n; i > 0; i--) { print(i); } for (int i = 5; i >= 4; i--) { print(i); } println();", "012332154\n")
+expect_output("loop limit changed in body", "int n = 10; int c = 0; for (int i = 0; i < n; i++) { n--; c++; } println(c);", "5\n")
+expect_output("nested calls put arguments in place", "int add(int a, int b) { return a + b; } int sq(int x) { return x * x; } println(add(sq(add(1, 2)), add(sq(2), 1)));", "14\n")
+expect_output("function locals start fresh each call", "int f(int n) { int t; t += n; return t; } println(f(2)); println(f(3));", "2\n3\n")
+expect_output("deep recursion just under the limit", "int d(int n) { if (n == 0) { return 0; } return 1 + d(n - 1); } println(d(998));", "998\n")
+expect_runtime_error("recursion one deeper fails", "int d(int n) { if (n == 0) { return 0; } return 1 + d(n - 1); } println(d(999));", "Maximum call depth exceeded")
+expect_output("globals from functions", "int g = 1; void inc() { g++; } for (int i = 0; i < 5; i++) { inc(); } println(g);", "6\n")
+expect_output("global read before a call that changes it", "int g = 1; int f() { g = 100; return 1; } println(g + f()); println(g);", "2\n100\n")
+expect_runtime_error("int sub overflow", "int x = -9223372036854775807; println(x - 2);", "Integer overflow")
+expect_runtime_error("int mul overflow", "int x = 3037000500; println(x * x);", "Integer overflow")
+expect_runtime_error("int negate overflow", "int x = -9223372036854775807 - 1; println(-x);", "Integer overflow")
+expect_runtime_error("int MIN / -1 overflow", "int x = -9223372036854775807 - 1; int m = -1; println(x / m);", "Integer overflow")
+expect_output("int MIN % -1 is 0", "int x = -9223372036854775807 - 1; int m = -1; println(x % m);", "0\n")
+expect_runtime_error("too big int literal", "int x = 9223372036854775808;", "Integer overflow")
+expect_runtime_error("counting loop overflow", "for (int i = 9223372036854775806; i <= 9223372036854775807; i++) { }", "Integer overflow")
+expect_runtime_error("int division by constant zero", "int a = 1; println(a / 0);", "Division by zero")
+expect_runtime_error("int modulo by zero", "int z = 0; println(1 % z);", "Division by zero")
+expect_runtime_error("float division by zero", "float z = 0.0; println(1.5 / z);", "Division by zero")
+expect_runtime_error("constant divided by float zero", "float z = 0.0; println(2.0 / z);", "Division by zero")
+expect_runtime_error("float modulo by zero", "float z = 0.0; println(1.5 % z);", "Division by zero")
+
+
+# Hand-written bytecode (the compiler never makes these)
+def run_bytecode(functions, version=None):
+    document = {"format": "gxb", "version": version, "functions": functions}
+    if version is None:
+        document["version"] = bytecode_document({})["version"]
+    res = subprocess.run([GVM_PATH, "-"], input=json.dumps(document), capture_output=True, text=True)
+    return res.returncode, res.stdout
+
+
+def main_only(code, registers=2, locals_=(), globals_=0):
+    return {"<main>": {"params": [], "locals": list(locals_), "globals": globals_,
+                       "registers": registers, "code": code}}
+
+
+def expect_bytecode(name, functions, expected, code=0, version=None):
+    def fn():
+        rc, out = run_bytecode(functions, version)
+        assert rc == code, (rc, out)
+        assert expected in out, f"expected {expected!r} in {out!r}"
+    check(name, fn)
+
+
+expect_bytecode("old bytecode version is refused", main_only([["HALT", None]]),
+                "has bytecode version 3, but this GVM runs version", 1, version=3)
+expect_bytecode("hand-written program runs",
+                main_only([["LOAD_CONST", [0, 40]], ["ADD_INT_K", [1, 0, 2]], ["PRINTLN", 1], ["HALT", None]]),
+                "42\n")
+expect_bytecode("wrong type is caught, not trusted",
+                main_only([["LOAD_CONST", [0, "a"]], ["LOAD_CONST", [1, 1]], ["ADD_INT", [1, 0, 1]], ["HALT", None]]),
+                "Operator 'ADD_INT' cannot be applied to string and int", 1)
+expect_bytecode("wrong type on one path only",
+                main_only([["LOAD_CONST", [0, 1]], ["LOAD_CONST", [1, True]], ["JUMP_IF_FALSE", [1, 4]],
+                           ["LOAD_CONST", [0, 2.5]], ["ADD_INT_K", [0, 0, 1]], ["PRINTLN", 0], ["HALT", None]]),
+                "cannot be applied to float", 1)
+expect_bytecode("undefined local", main_only([["PRINTLN", 0], ["NEG_INT", [1, 0]], ["HALT", None]], locals_=["x"]),
+                "Undefined local variable 'x'", 1)
+expect_bytecode("undefined global", main_only([["GET_GLOBAL", [0, "nope"]], ["HALT", None]]),
+                "Undefined global variable 'nope'", 1)
+expect_bytecode("unset global read from a function",
+                {"<main>": {"params": [], "locals": ["g"], "globals": 1, "registers": 2,
+                            "code": [["CALL", ["f", 1, 0, None]], ["HALT", None]]},
+                 "f": {"params": [], "locals": [], "registers": 1,
+                       "code": [["GET_GLOBAL", [0, "g"]], ["RETURN", None]]}},
+                "Undefined global variable 'g'", 1)
+expect_bytecode("invalid register", main_only([["PRINTLN", 5], ["HALT", None]]), "Invalid register", 1)
+expect_bytecode("unknown function", main_only([["CALL", ["nope", 0, 0, None]], ["HALT", None]]),
+                "Unknown function 'nope'", 1)
+expect_bytecode("wrong argument count",
+                {"<main>": {"params": [], "registers": 2, "code": [["CALL", ["f", 0, 2, None]], ["HALT", None]]},
+                 "f": {"params": ["a"], "registers": 1, "code": [["RETURN", None]]}},
+                "Function 'f' expected 1 argument(s), got 2", 1)
+expect_bytecode("running off the end", main_only([["LOAD_CONST", [0, 1]]]),
+                "Instruction pointer out of range in '<main>': 1", 1)
+expect_bytecode("bad jump target", main_only([["JUMP", 7], ["HALT", None]]), "Invalid jump target: 7", 1)
+expect_bytecode("unknown instruction", main_only([["PUSH", 1], ["HALT", None]]), "Unknown instruction: PUSH", 1)
+expect_bytecode("call window over the globals still runs",
+                {"<main>": {"params": [], "locals": ["g"], "globals": 1, "registers": 2,
+                            "code": [["LOAD_CONST", [0, 5]], ["CALL", ["f", 0, 1, 1]], ["ADD_INT_K", [1, 1, 1]],
+                                     ["PRINTLN", 1], ["HALT", None]]},
+                 "f": {"params": ["a"], "registers": 1,
+                       "code": [["SET_GLOBAL", ["g", 0]], ["MUL_INT_K", [0, 0, 2]], ["RETURN", 0]]}},
+                "11\n")
+
+
 # CLI
 def test_cli_run_hello():
     res = subprocess.run(

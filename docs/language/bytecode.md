@@ -2,519 +2,365 @@
 
 This document defines the bytecode format used by the Gexo compiler (codegen)
 and executed by the Gexo Virtual Machine (GVM). It is the contract between
-`compiler/codegen.py` and `gvm/src/main.rs`.
+`compiler/codegen.py` and `gvm/src/main.rs`. This is **bytecode version 4**.
 
 ## 1. Basic model
 
-- The GVM is a **stack machine**. Instructions take their inputs from the top of
-  the operand stack and push their result back onto it.
-- An instruction is a pair: `(OP, arg)`.
+- The GVM is a **register machine** (like Lua's VM). Every function has a
+  fixed number of numbered registers: `r0`, `r1`, `r2`, ... An instruction
+  names the registers it reads and writes, so `x = y + z` is one instruction,
+  `ADD_INT [x, y, z]`. There is no operand stack.
+- Registers are numbered in this order:
+  1. the parameters (`r0` is the first parameter),
+  2. the local variables, one register per name,
+  3. temporaries for the parts of an expression.
+- In `<main>` the first registers are the **global variables**. Functions read
+  and write globals with `GET_GLOBAL` / `SET_GLOBAL`.
+- Instructions are **typed**. The compiler knows the type of every expression
+  (Gexo is statically typed), so it picks `ADD_INT`, `ADD_FLOAT` or `CONCAT`
+  for `+`. The GVM never has to work out which kind of `+` it is.
+- An instruction is a pair: `[OP, arg]`.
   - `OP` is the instruction name (a string).
-  - `arg` is at most one argument. Use `None` when there is no argument.
-  - Examples: `("PUSH", 5)`, `("ADD", None)`, `("CALL", ("factorial", 1))`.
-- A program is a dict mapping function names to function objects, plus a `<main>`
-  entry for top-level code:
+  - `arg` is `null`, one value, or a list. Registers are plain numbers.
+  - Examples: `["ADD_INT", [3, 0, 1]]`, `["PRINTLN", 2]`, `["HALT", null]`.
+- A `.gxb` file is JSON:
 
-```python
+```json
 {
-    "<main>":    {"params": [],      "code": [ ... ]},
-    "factorial": {"params": ["n"],   "code": [ ... ]},
-    "greet":     {"params": ["name"],"code": [ ... ]},
+  "format": "gxb",
+  "version": 4,
+  "functions": {
+    "<main>":    {"params": [], "locals": ["x"], "globals": 1, "registers": 2, "code": [...]},
+    "factorial": {"params": ["n"], "locals": ["n"], "registers": 2, "code": [...]}
+  }
 }
 ```
 
-- `params` is the ordered list of parameter names. `code` is the instruction list.
+- `params`: the parameter names, in order.
+- `locals`: the names of the first registers (parameters first). Only used for
+  error messages and the disassembler.
+- `registers`: how many registers the function needs. Every register number in
+  `code` must be smaller.
+- `globals` (only in `<main>`): how many globals there are. They are the first
+  `globals` names in `<main>`'s `locals`.
+- `code`: the instruction list. Jump targets are indexes into it.
 - Top-level statements compile into `<main>`. `<main>` always ends with `HALT`.
+- A file with another `version` is refused: `'x.gxb' has bytecode version 3,
+  but this GVM runs version 4; build it again`.
+
+Look at the bytecode of a program with:
+
+```sh
+gexo build tiny.gx
+python -c "import gexo; from compiler.codegen import disassemble; print(disassemble(gexo.load_bytecode('tiny.gxb')))"
+```
+
+or `python compiler/codegen.py file.gx`.
 
 ## 2. Instruction table
 
-Stack notation: `[..., a, b]` means `b` is on top. `before -> after`.
+Notation: `d` is the register written, `a`, `b`, `s` registers read, `k` a
+constant written into the instruction, `t` a jump target.
 
-### Constants and stack
+### Moving values
 
-| Name | Arg | Stack | Meaning |
-|---|---|---|---|
-| `PUSH` | value | `[...] -> [..., value]` | Push a constant value (`int`, `float`, `str`, `bool`, or `None`). |
-| `POP` | None | `[..., v] -> [...]` | Discard the top value. Used to drop the result of a non-void call used as a statement. |
+| Name | Arg | Meaning |
+|---|---|---|
+| `MOVE` | `[d, s]` | `d = s` |
+| `LOAD_CONST` | `[d, value]` | `d = value` (an int, float, string, bool or `null`) |
+| `GET_GLOBAL` | `[d, name]` | `d = global name`. Error `Undefined global variable` if it has no value. |
+| `SET_GLOBAL` | `[name, s]` | `global name = s` |
 
-### Variables
+### Int maths
 
-| Name | Arg | Stack | Meaning |
-|---|---|---|---|
-| `LOAD_LOCAL` | name | `[...] -> [..., value]` | Push the value of local variable `name` from the current frame. |
-| `STORE_LOCAL` | name | `[..., v] -> [...]` | Pop `v` and store it in local variable `name` in the current frame. |
-| `LOAD_GLOBAL` | name | `[...] -> [..., value]` | Push the value of global variable `name`. |
-| `STORE_GLOBAL` | name | `[..., v] -> [...]` | Pop `v` and store it in global variable `name`. |
+All int results are checked: a result outside the 64-bit range stops the
+program with `Integer overflow (the number is too big for an int)`.
 
-`name` is a string. Codegen decides local vs global (see 4.8).
+| Name | Arg | Meaning |
+|---|---|---|
+| `ADD_INT`, `SUB_INT`, `MUL_INT` | `[d, a, b]` | `d = a + b`, `a - b`, `a * b` |
+| `DIV_INT`, `MOD_INT` | `[d, a, b]` | `d = a / b`, `a % b`, rounding toward zero (see 4.3). `Division by zero` if `b` is 0. |
+| `ADD_INT_K`, `SUB_INT_K`, `MUL_INT_K`, `DIV_INT_K`, `MOD_INT_K` | `[d, a, k]` | The same with a constant right side: `x + 1` is `ADD_INT_K [x, x, 1]`. |
+| `NEG_INT` | `[d, s]` | `d = -s` |
 
-### Maths
+### Float maths
 
-| Name | Arg | Stack | Meaning |
-|---|---|---|---|
-| `ADD` | None | `[..., a, b] -> [..., a+b]` | Add numbers, or concatenate strings when both operands are strings. |
-| `SUB` | None | `[..., a, b] -> [..., a-b]` | Subtract. |
-| `MUL` | None | `[..., a, b] -> [..., a*b]` | Multiply. |
-| `DIV` | None | `[..., a, b] -> [..., a/b]` | Divide. Integer division when both operands are ints (see 4.3). Runtime error on division by zero. |
-| `MOD` | None | `[..., a, b] -> [..., a%b]` | Remainder. Same type/div-zero rules as `DIV`. |
-| `NEG` | None | `[..., a] -> [..., -a]` | Numeric negation. |
+| Name | Arg | Meaning |
+|---|---|---|
+| `ADD_FLOAT`, `SUB_FLOAT`, `MUL_FLOAT`, `DIV_FLOAT`, `MOD_FLOAT` | `[d, a, b]` | Float maths. `DIV_FLOAT` and `MOD_FLOAT` stop with `Division by zero` if `b` is 0.0. `MOD_FLOAT` takes the sign of `b` (see 4.3). |
+| `ADD_FLOAT_K`, `SUB_FLOAT_K`, `MUL_FLOAT_K`, `DIV_FLOAT_K` | `[d, a, k]` | The same with a constant right side. |
+| `RSUB_FLOAT_K`, `RDIV_FLOAT_K` | `[d, a, k]` | Constant on the left: `d = k - a`, `d = k / a`. |
+| `NEG_FLOAT` | `[d, s]` | `d = -s` |
+| `INT_TO_FLOAT` | `[d, s]` | `d = s` as a float. Used where an int meets a float: `i * 2.5`. |
 
-### Comparison
+### Strings
 
-All compare two values and push a bool.
+| Name | Arg | Meaning |
+|---|---|---|
+| `CONCAT` | `[d, a, b]` | `d = a + b` |
+| `CONCAT_K` | `[d, a, "text"]` | `d = a + "text"` |
 
-| Name | Arg | Stack | Meaning |
-|---|---|---|---|
-| `EQ` | None | `[..., a, b] -> [..., a==b]` | Equal. |
-| `NE` | None | `[..., a, b] -> [..., a!=b]` | Not equal. |
-| `LT` | None | `[..., a, b] -> [..., a<b]` | Less than. |
-| `GT` | None | `[..., a, b] -> [..., a>b]` | Greater than. |
-| `LE` | None | `[..., a, b] -> [..., a<=b]` | Less or equal. |
-| `GE` | None | `[..., a, b] -> [..., a>=b]` | Greater or equal. |
+When `d` and `a` are the same register (`s += "x"`), the GVM adds to the end of
+the string in place if nothing else uses that string. That makes building a
+string in a loop fast.
 
-### Logic
+### Comparison and logic
 
-| Name | Arg | Stack | Meaning |
-|---|---|---|---|
-| `NOT` | None | `[..., a] -> [..., !a]` | Boolean negation. |
+All of these write a bool into `d`. There is no `GT` or `GE`: `a > b` is
+compiled as `b < a`, and `a >= b` as `b <= a`.
 
-`&&` and `||` are compiled with jumps for short-circuit evaluation (see 4.2),
-not as instructions.
+| Name | Arg | Meaning |
+|---|---|---|
+| `LT_INT`, `LE_INT`, `EQ_INT`, `NE_INT` | `[d, a, b]` | Compare two ints. |
+| `LT_FLOAT`, `LE_FLOAT`, `EQ_FLOAT`, `NE_FLOAT` | `[d, a, b]` | Compare two floats. Any comparison with `nan` is false (`!=` is true). |
+| `EQ`, `NE` | `[d, a, b]` | Compare two strings or two bools. |
+| `NOT` | `[d, s]` | `d = !s` |
+
+`&&` and `||` are compiled with jumps, not instructions (see 4.2).
 
 ### Jumps
 
-| Name | Arg | Stack | Meaning |
-|---|---|---|---|
-| `JUMP` | target | `[...] -> [...]` | Set `ip` to `target` (instruction index in the current function). |
-| `JUMP_IF_FALSE` | target | `[..., cond] -> [...]` | Pop `cond`; if it is false, set `ip` to `target`. Otherwise continue. |
+| Name | Arg | Meaning |
+|---|---|---|
+| `JUMP` | `t` | Go to instruction `t`. |
+| `JUMP_IF_TRUE`, `JUMP_IF_FALSE` | `[a, t]` | Go to `t` if the bool `a` is true / false. |
+| `JUMP_IF_LT_INT`, `JUMP_IF_LE_INT`, `JUMP_IF_EQ_INT`, `JUMP_IF_NE_INT` | `[a, b, t]` | Compare two ints and jump if it is true. `if (x < y)` needs no bool register. |
+| `JUMP_IF_LT_INT_K`, `JUMP_IF_LE_INT_K`, `JUMP_IF_GT_INT_K`, `JUMP_IF_GE_INT_K`, `JUMP_IF_EQ_INT_K`, `JUMP_IF_NE_INT_K` | `[a, k, t]` | Compare an int with a constant and jump if it is true. |
+| `INC_JUMP_IF_LT_INT_K`, `INC_JUMP_IF_LE_INT_K` | `[a, k, t]` | `a += 1`, then jump if `a < k` (or `a <= k`). The end of `for (...; i < 10; i++)`. |
+| `DEC_JUMP_IF_GT_INT_K`, `DEC_JUMP_IF_GE_INT_K` | `[a, k, t]` | `a -= 1`, then jump if `a > k` (or `a >= k`). |
+| `INC_JUMP_IF_LT_INT`, `INC_JUMP_IF_LE_INT`, `DEC_JUMP_IF_GT_INT`, `DEC_JUMP_IF_GE_INT` | `[a, b, t]` | The same with a register as the limit: `i < n`. |
 
-`target` is an integer index into the current function's `code` list.
+`t` may be the length of the code list (the end). The GVM refuses anything
+further: `Invalid jump target`.
 
 ### Functions
 
-| Name | Arg | Stack | Meaning |
-|---|---|---|---|
-| `CALL` | `(name, argc)` | `[..., arg1, ..., argN] -> [..., result?]` | Pop `argc` arguments (last argument on top), create a new frame for `name`, bind arguments to parameters in order, and execute. If the callee returns a value, it is pushed on the caller's stack. If the callee is void, nothing is pushed. |
-| `RETURN` | has_value | value form: `[..., v] -> (caller stack) [..., v]`; void form: `[...] -> (caller stack) [...]` | End the current function. `has_value` is `True` or `False`. When `True`, pop the return value and push it onto the caller's stack. When `False`, return nothing. |
+| Name | Arg | Meaning |
+|---|---|---|
+| `CALL` | `[name, first, argc, d]` | Call `name`. Its `argc` arguments are already in registers `first`, `first+1`, ... Those registers become the called function's `r0`, `r1`, ... (no copying). The result goes into `d`; `d` is `null` to throw it away or for a `void` function. |
+| `RETURN` | `s` or `null` | End the function and hand `s` to the caller. `null`: return nothing (`void`). |
 
-### Output
+A call more than 1000 frames deep stops with `Maximum call depth exceeded`.
 
-| Name | Arg | Stack | Meaning |
-|---|---|---|---|
-| `PRINT` | None | `[..., v] -> [...]` | Pop `v` and write it to stdout with no trailing newline. |
-| `PRINTLN` | None | `[...] -> [...]` or `[..., v] -> [...]` | If `arg` is the sentinel `"NO_VALUE"`? No — see below. |
+### Output and stop
 
-To keep the one-argument rule simple and explicit:
-
-| Name | Arg | Stack | Meaning |
-|---|---|---|---|
-| `PRINT` | None | `[..., v] -> [...]` | Pop and print without newline. |
-| `PRINTLN` | None | `[..., v] -> [...]` | Pop and print with newline. |
-| `PRINTLN_EMPTY` | None | `[...] -> [...]` | Print a newline only (for `println();`). |
-
-### Stop
-
-| Name | Arg | Stack | Meaning |
-|---|---|---|---|
-| `HALT` | None | `[...] -> [...]` | Stop execution. Emitted at the end of `<main>`. |
+| Name | Arg | Meaning |
+|---|---|---|
+| `PRINT` | `s` | Print `s` with no newline. |
+| `PRINTLN` | `s` | Print `s` and a newline. |
+| `PRINTLN_EMPTY` | `null` | Print a newline (for `println();`). |
+| `HALT` | `null` | Stop. Emitted at the end of `<main>`. |
+| `ERROR` | `"message"` | Stop with `Runtime error: message`. Used for an int literal that is too big: `int x = 9223372036854775808;`. |
 
 ## 3. Translation examples (AST node → bytecode)
 
-Notation: `IP: (OP, arg)`.
+These are real output of the compiler, shown as the disassembler prints them:
+`index: (OP, arg)`. The `registers:` line names the variable registers.
 
 ### 3.1 Literal / Identifier
 
-```java
-5
-```
-```
-0: (PUSH, 5)
-```
+A local variable is used where it is, with no instruction. A constant is
+loaded into a temporary register only when it is needed as a value.
 
 ```java
-1.5
+void f(int a) { int y = a; println(y); println(5); println("hi"); }
 ```
 ```
-0: (PUSH, 1.5)
-```
-
-```java
-"hi"
-```
-```
-0: (PUSH, "hi")
-```
-
-```java
-true
-```
-```
-0: (PUSH, True)
+f(a):
+  registers: 3 (r0=a, r1=y)
+    0: (MOVE, [1, 0])            # y = a
+    1: (PRINTLN, 1)              # println(y)
+    2: (LOAD_CONST, [2, 5])      # temporary r2 = 5
+    3: (PRINTLN, 2)
+    4: (LOAD_CONST, [2, 'hi'])   # r2 is free again, reused
+    5: (PRINTLN, 2)
+    6: (RETURN)
 ```
 
-```java
-x        // when x is a local
+A global, inside a function:
 ```
-```
-0: (LOAD_LOCAL, "x")
-```
-
-```java
-total_runs   // when total_runs is global
-```
-```
-0: (LOAD_GLOBAL, "total_runs")
+    0: (GET_GLOBAL, [0, 'x'])
+    1: (PRINTLN, 0)
 ```
 
 ### 3.2 BinaryOp
 
 ```java
-2 + 3 * 4
+void f(int a, int b, float c) { int s = a + b * 2; float t = c - a; bool g = a > b; }
 ```
 ```
-0: (PUSH, 2)
-1: (PUSH, 3)
-2: (PUSH, 4)
-3: (MUL, None)
-4: (ADD, None)
+f(a, b, c):
+  registers: 7 (r0=a, r1=b, r2=c, r3=s, r4=t, r5=g)
+    0: (MUL_INT_K, [6, 1, 2])    # r6 = b * 2
+    1: (ADD_INT, [3, 0, 6])      # s = a + r6
+    2: (INT_TO_FLOAT, [6, 0])    # r6 = a as a float
+    3: (SUB_FLOAT, [4, 2, 6])    # t = c - r6
+    4: (LT_INT, [5, 1, 0])       # g = b < a
+    5: (RETURN)
 ```
-`*` is evaluated before `+` because the parser already builds the correct AST;
-codegen just walks it (left, right, op).
+
+The result goes straight into the variable: no temporary, no store.
 
 ### 3.3 UnaryOp
 
 ```java
--x
+void f(int a, float c) { int n = -a; float m = -c; bool z = !(a < 3); }
 ```
 ```
-0: (LOAD_LOCAL, "x")      (or LOAD_GLOBAL)
-1: (NEG, None)
+    0: (NEG_INT, [2, 0])
+    1: (NEG_FLOAT, [3, 1])
+    2: (LOAD_CONST, [5, 3])
+    3: (LT_INT, [5, 0, 5])
+    4: (NOT, [4, 5])
 ```
 
-```java
-!b
-```
-```
-0: (LOAD_LOCAL, "b")
-1: (NOT, None)
-```
+`-5` and `-2.5` written in the source are constants, not `NEG`.
 
 ### 3.4 VariableDeclaration
 
 ```java
-int x = 5;
+void f(int a) { int y; float z = 2.5; global int g = a; }
 ```
 ```
-0: (PUSH, 5)
-1: (STORE_LOCAL, "x")     (or STORE_GLOBAL for top-level/global)
+    0: (LOAD_CONST, [1, 0])      # int y;  gets the default 0
+    1: (LOAD_CONST, [2, 2.5])
+    2: (SET_GLOBAL, ['g', 0])
 ```
+
+### 3.5 Assignment and compound assignment
+
+`x op= e` is compiled as `x = x op e`.
 
 ```java
-int x;          // no initializer -> default
+void f(int a) { a = a + 1; a += 5; a *= a; }
 ```
 ```
-0: (PUSH, 0)
-1: (STORE_LOCAL, "x")
+    0: (ADD_INT_K, [0, 0, 1])
+    1: (ADD_INT_K, [0, 0, 5])
+    2: (MUL_INT, [0, 0, 0])
 ```
-
-Defaults (see 4.1): `int -> 0`, `float -> 0.0`, `string -> ""`, `bool -> False`.
-
-```java
-global int total_runs = 0;
-```
-```
-0: (PUSH, 0)
-1: (STORE_GLOBAL, "total_runs")
-```
-
-### 3.5 Assignment
-
-```java
-x = 10;
-```
-```
-0: (PUSH, 10)
-1: (STORE_LOCAL, "x")
-```
-
-```java
-x += 3;
-```
-```
-0: (LOAD_LOCAL, "x")
-1: (PUSH, 3)
-2: (ADD, None)
-3: (STORE_LOCAL, "x")
-```
-
-`x -= 3` -> LOAD, PUSH, `SUB`, STORE. `x *= 3` -> `MUL`. `x /= 3` -> `DIV`.
-The operator is applied as `(current <op> value)`.
 
 ### 3.6 Increment
 
-```java
-x++;
-```
-```
-0: (LOAD_LOCAL, "x")
-1: (PUSH, 1)
-2: (ADD, None)
-3: (STORE_LOCAL, "x")
-```
+`x++` is `x = x + 1`, `x--` is `x = x - 1`. For a float, the `1` is `1.0`.
 
-```java
-x--;
 ```
-```
-0: (LOAD_LOCAL, "x")
-1: (PUSH, 1)
-2: (SUB, None)
-3: (STORE_LOCAL, "x")
+    0: (SUB_INT_K, [0, 0, 1])      # int a; a--;
+    0: (ADD_FLOAT_K, [0, 0, 1.0])  # float a; a++;
 ```
 
 ### 3.7 Print
 
-```java
-print(x);
 ```
-```
-0: (LOAD_LOCAL, "x")
-1: (PRINT, None)
-```
-
-```java
-println(x);
-```
-```
-0: (LOAD_LOCAL, "x")
-1: (PRINTLN, None)
-```
-
-```java
-println();
-```
-```
-0: (PRINTLN_EMPTY, None)
+    0: (PRINT, 2)          # print(value in r2)
+    0: (PRINTLN, 2)        # println(value in r2)
+    0: (PRINTLN_EMPTY)     # println();
 ```
 
 ### 3.8 If / else if / else
 
-```java
-if (a > 0) {
-    println(a);
-}
-```
-```
-0: (LOAD_LOCAL, "a")
-1: (PUSH, 0)
-2: (GT, None)
-3: (JUMP_IF_FALSE, 7)      <- jumps past the body
-4: (LOAD_LOCAL, "a")
-5: (PRINTLN, None)
-6: ... (next statement)     <- target 7 lands here
-```
-(target 7 is the index of the next instruction after the body; patch after emitting body)
+The condition jumps to the `else` part when it is false. An int comparison is
+one compare-and-jump instruction (`x > 0` is false when `x <= 0`).
 
 ```java
-if (a > 0) {
-    println(a);
-} else {
-    println(0);
-}
+void f(int x) { if (x > 0) { println("pos"); } else if (x == 0) { println("zero"); } else { println("neg"); } }
 ```
 ```
-0: (LOAD_LOCAL, "a")
-1: (PUSH, 0)
-2: (GT, None)
-3: (JUMP_IF_FALSE, 7)      <- to else body
-4: (LOAD_LOCAL, "a")
-5: (PRINTLN, None)
-6: (JUMP, 9)               <- skip else body
-7: (PUSH, 0)               <- else body starts
-8: (PRINTLN, None)
-9: ... (next)
-```
-
-```java
-if (a < 0) {
-    println("neg");
-} else if (a == 0) {
-    println("zero");
-} else {
-    println("pos");
-}
-```
-`else if` is represented as an `else` body containing a nested `If` (which is
-how the parser already represents it), so it compiles naturally by the same rules:
-
-```
-0:  (LOAD_LOCAL, "a")
-1:  (PUSH, 0)
-2:  (LT, None)
-3:  (JUMP_IF_FALSE, 7)
-4:  (PUSH, "neg")
-5:  (PRINTLN, None)
-6:  (JUMP, 17)             <- skip rest
-7:  (LOAD_LOCAL, "a")      <- else-if condition
-8:  (PUSH, 0)
-9:  (EQ, None)
-10: (JUMP_IF_FALSE, 14)
-11: (PUSH, "zero")
-12: (PRINTLN, None)
-13: (JUMP, 17)
-14: (PUSH, "pos")          <- else body
-15: (PRINTLN, None)
-16: ...                    (no jump needed, falls through)
-17: (next)
+f(x):
+  registers: 2 (r0=x)
+    0: (JUMP_IF_LE_INT_K, [0, 0, 4])   # not x > 0: go to else
+    1: (LOAD_CONST, [1, 'pos'])
+    2: (PRINTLN, 1)
+    3: (JUMP, 10)
+    4: (JUMP_IF_NE_INT_K, [0, 0, 8])   # not x == 0: go to the last else
+    5: (LOAD_CONST, [1, 'zero'])
+    6: (PRINTLN, 1)
+    7: (JUMP, 10)
+    8: (LOAD_CONST, [1, 'neg'])
+    9: (PRINTLN, 1)
+   10: (RETURN)
 ```
 
 ### 3.9 While
 
+The test is at the bottom, so each round of the loop runs only one jump.
+
 ```java
-while (n > 0) {
-    n--;
-}
+void f(int n) { while (n > 0 && n != 5) { n -= 2; } }
 ```
 ```
-0: (LOAD_LOCAL, "n")       <- condition_start
-1: (PUSH, 0)
-2: (GT, None)
-3: (JUMP_IF_FALSE, 9)      <- exit loop
-4: (LOAD_LOCAL, "n")       <- body
-5: (PUSH, 1)
-6: (SUB, None)
-7: (STORE_LOCAL, "n")
-8: (JUMP, 0)               <- back to condition
-9: ... (next)
+f(n):
+  registers: 1 (r0=n)
+    0: (JUMP, 2)                       # go to the test first
+    1: (SUB_INT_K, [0, 0, 2])          # body
+    2: (JUMP_IF_LE_INT_K, [0, 0, 4])   # n > 0 is false: leave
+    3: (JUMP_IF_NE_INT_K, [0, 5, 1])   # n != 5 is true: back to the body
+    4: (RETURN)
 ```
 
 ### 3.10 For
 
+A counting loop (`i++` or `i--` tested against a constant or a variable) ends
+with one instruction that counts and jumps. Other loops are like `while`.
+
 ```java
-for (int i = 0; i < 3; i++) {
-    println(i);
+void f(int n) {
+    for (int i = 0; i < n; i++) { println(i); }
+    for (int j = 0; j < 10; j += 3) { println(j); }
 }
 ```
-Desugar shape: init, then loop (condition -> body -> update -> jump back).
-
 ```
-0:  (PUSH, 0)              <- init: int i = 0
-1:  (STORE_LOCAL, "i")
-2:  (LOAD_LOCAL, "i")      <- condition_start
-3:  (PUSH, 3)
-4:  (LT, None)
-5:  (JUMP_IF_FALSE, 13)    <- exit
-6:  (LOAD_LOCAL, "i")      <- body
-7:  (PRINTLN, None)
-8:  (LOAD_LOCAL, "i")      <- update: i++
-9:  (PUSH, 1)
-10: (ADD, None)
-11: (STORE_LOCAL, "i")
-12: (JUMP, 2)              <- back to condition
-13: ... (next)
+f(n):
+  registers: 3 (r0=n, r1=i, r2=j)
+    0: (LOAD_CONST, [1, 0])               # i = 0
+    1: (JUMP_IF_LE_INT, [0, 1, 4])        # not i < n (n <= i): skip the loop
+    2: (PRINTLN, 1)                       # body
+    3: (INC_JUMP_IF_LT_INT, [1, 0, 2])    # i++; if i < n go to the body
+    4: (LOAD_CONST, [2, 0])               # j = 0
+    5: (JUMP, 8)
+    6: (PRINTLN, 2)
+    7: (ADD_INT_K, [2, 2, 3])             # j += 3
+    8: (JUMP_IF_LT_INT_K, [2, 10, 6])
+    9: (RETURN)
 ```
-
-The `for` init variable (`i`) is scoped to the loop (codegen pushes a scope, like
-semantic does).
 
 ### 3.11 FunctionDef
 
-```java
-int add(int a, int b) {
-    return a + b;
-}
-```
-Becomes a function entry (not emitted into `<main>`):
-
-```python
-"add": {
-  "params": ["a", "b"],
-  "code": [
-    (LOAD_LOCAL, "a"),    # 0
-    (LOAD_LOCAL, "b"),    # 1
-    (ADD, None),          # 2
-    (RETURN, True),       # 3
-  ]
-}
-```
-
-Parameters are bound to locals by `CALL` (see 4.6). No extra STORE instructions
-are emitted for parameters.
-
-```java
-void greet(string name) {
-    println(name);
-}
-```
-```python
-"greet": {
-  "params": ["name"],
-  "code": [
-    (LOAD_LOCAL, "name"),   # 0
-    (PRINTLN, None),        # 1
-    (RETURN, False),        # 2  <- implicit return added by codegen
-  ]
-}
-```
+A function's parameters are its first registers. A `void` function that can
+reach its end gets a `RETURN` with no value there.
 
 ### 3.12 FunctionCall
 
-As an expression:
+The arguments are computed into the registers just above everything in use.
+`CALL` makes them the called function's first registers.
 
 ```java
-int x = add(2, 3);
+int add(int a, int b) { return a + b; }
+void show() { println(add(1, add(2, 3))); add(4, 5); }
 ```
 ```
-0: (PUSH, 2)
-1: (PUSH, 3)
-2: (CALL, ("add", 2))
-3: (STORE_LOCAL, "x")
-```
+add(a, b):
+  registers: 3 (r0=a, r1=b)
+    0: (ADD_INT, [2, 0, 1])
+    1: (RETURN, 2)
 
-Arguments are evaluated left-to-right and pushed in order; `CALL` pops them
-right-to-left, so it must reverse to bind correctly (see 4.6).
-
-As a statement (non-void result discarded):
-
-```java
-add(2, 3);
-```
-```
-0: (PUSH, 2)
-1: (PUSH, 3)
-2: (CALL, ("add", 2))
-3: (POP, None)             <- discard unused return value
-```
-
-As a statement (void, nothing to discard):
-
-```java
-greet("hi");
-```
-```
-0: (PUSH, "hi")
-1: (CALL, ("greet", 1))    <- no POP, void returns nothing
+show():
+  registers: 4
+    0: (LOAD_CONST, [0, 1])              # first argument of the outer add
+    1: (LOAD_CONST, [2, 2])              # arguments of the inner add ...
+    2: (LOAD_CONST, [3, 3])
+    3: (CALL, ['add', 2, 2, 1])          # ... its result is the second outer argument
+    4: (CALL, ['add', 0, 2, 0])
+    5: (PRINTLN, 0)
+    6: (LOAD_CONST, [0, 4])
+    7: (LOAD_CONST, [1, 5])
+    8: (CALL, ['add', 0, 2, 0])          # result not used
+    9: (RETURN)
 ```
 
 ### 3.13 Return
 
-```java
-return 5;
-```
-```
-0: (PUSH, 5)
-1: (RETURN, True)
-```
-
-```java
-return;
-```
-```
-0: (RETURN, False)
-```
-
-Implicit return at end of a void function (or end of `<main>`): codegen emits
-`(RETURN, False)` for void functions and `(HALT, None)` for `<main>`.
+`return x;` is `(RETURN, register of x)`; `return;` is `(RETURN)`.
 
 ## 4. Decisions
 
@@ -524,114 +370,102 @@ Implicit return at end of a void function (or end of `<main>`): codegen emits
 - `INT_TYPE` -> `0`
 - `FLOAT_TYPE` -> `0.0`
 - `STRING_TYPE` -> `""`
-- `BOOL_TYPE` -> `False`
+- `BOOL_TYPE` -> `false`
 
-Codegen emits a `PUSH` of the default followed by `STORE_*`.
+Codegen emits a `LOAD_CONST` of the default.
 
 ### 4.2 Short-circuit `&&` / `||`
 
-`&&` and `||` must NOT evaluate the right side when the result is already known.
+`&&` and `||` never evaluate the right side when the result is already known.
+In an `if`, `while` or `for` test they become jumps only:
+`a && b` jumps to the `else` part as soon as one side is false.
 
-`a && b`:
+As a value (`bool c = a || b;`) the jumps load `true` or `false`:
+
 ```
-<code for a>
-JUMP_IF_FALSE, end_false
-<code for b>
-JUMP, end
-end_false:
-PUSH False
-end:
+    0: (JUMP_IF_TRUE, [0, 2])     # a is true: result true
+    1: (JUMP_IF_FALSE, [1, 4])    # b is false: result false
+    2: (LOAD_CONST, [2, True])
+    3: (JUMP, 5)
+    4: (LOAD_CONST, [2, False])
 ```
-
-Stack result: the value of `b` when `a` is true, else `False`.
-
-`a || b`:
-```
-<code for a>
-JUMP_IF_FALSE, eval_b
-PUSH True
-JUMP, end
-eval_b:
-<code for b>
-end:
-```
-
-Stack result: `True` when `a` is true, else the value of `b`.
-
-(Concrete targets are filled by backpatching. The structure above is the rule.)
 
 ### 4.3 Division and modulo
 
-- If **both** operands are `int` (Python `int`, not bool): use integer division
-  that rounds **toward zero**, like Java.
-  - `7 / 2 = 3`, `-7 / 2 = -3`, `7 / -2 = -3`, `-7 / -2 = 3`.
-  - Implement as: `abs(a) // abs(b)` then apply sign, or `int(a / b)` in Python.
-- If either operand is a float: use float division (`3.0` / `2.0` = `1.5`).
-- Modulo follows the same sign rule as division (remainder has the sign of the
-  dividend, toward-zero): `-7 % 2 = -1`, `7 % -2 = 1`.
-  - Implement as `a - int(a / b) * b` for ints to keep toward-zero semantics.
-- Division or modulo by zero is a **runtime error** (see 4.4).
+- Int `/` rounds **toward zero**, like Java: `7 / 2 = 3`, `-7 / 2 = -3`.
+- Int `%` has the sign of the left side: `-7 % 2 = -1`, `7 % -2 = 1`.
+  The smallest int `% -1` is `0`; the smallest int `/ -1` is an integer overflow.
+- If either side is a float, the int side is turned into a float first
+  (`INT_TO_FLOAT`) and float maths is used: `3 / 2.0 = 1.5`.
+- Float `%` takes the sign of the right side, like Python: `-7.5 % 2.0 = 0.5`.
+- Division or modulo by zero is a runtime error (4.4).
 
 ### 4.4 Division by zero
 
-The GVM raises `GVMError("Division by zero")`. The CLI catches `GVMError` and
-prints `Runtime error: Division by zero` (matching the style of other errors).
-
-(Instruction-level line numbers are a future improvement; not required for alpha.)
+The GVM stops with `Runtime error: Division by zero`. A division by a constant
+zero (`x / 0`) becomes a failing instruction when the file is loaded, so it
+still only fails if the program gets there.
 
 ### 4.5 Printing format
 
-- `bool`: print `true` / `false` (lowercase), not Python's `True`/`False`.
-- `int`: print the decimal value (`5`).
-- `float`: print Python's default float string for now (`1.5`, `3.0` prints as
-  `3.0` in Gexo examples we control; use `str()` on the Python float but
-  normalize so whole-number floats keep a `.0` is acceptable — simplest rule:
-  use `str(value)` and if it looks like an int-like float from a float literal
-  context, Python already gives `3.5`; for `3.0` Python gives `3.0`. Accept
-  Python `str(float)` output).
-- `string`: print the string contents as-is.
-- `print` writes with no trailing newline; `println` appends a newline.
-- `println()` with no argument prints just a newline.
+- `bool`: `true` / `false`.
+- `int`: the decimal value (`5`).
+- `float`: like Python: always a decimal point (`3.0`, `0.1`), the shortest
+  digits that read back as the same number (`0.30000000000000004`), and an
+  exponent for very big or small numbers (`1e+17`, `1e-05`). Also `inf`,
+  `-inf`, `nan`.
+- `string`: the text as it is.
+- `print` writes no newline; `println` adds one; `println()` prints just a newline.
 
-### 4.6 CALL argument order
+### 4.6 Calls
 
-- Codegen evaluates arguments left-to-right, emitting each argument's code then
-  leaving its value on the stack. For `f(a, b, c)` the stack ends as
-  `[..., a, b, c]` (`c` on top).
-- `CALL ("f", 3)` pops 3 values. Since the stack is LIFO, it pops `c`, then
-  `b`, then `a`, then **reverses** them to bind `a->param1, b->param2, c->param3`.
-- The callee's frame locals are initialized with its parameter names bound to
-  those values.
+- Arguments are computed left to right, each straight into its argument
+  register.
+- The called function starts with its parameters set and all its other
+  registers empty.
+- A call statement of a non-void function still names a result register; the
+  value is just never used.
 
 ### 4.7 Void functions and return
 
-- A `void` function returns with `(RETURN, False)`, which pushes nothing.
-- If control reaches the end of a void function body without an explicit
-  `return;`, codegen emits an implicit `(RETURN, False)`.
-- A non-void function's explicit `return value;` emits the value then
-  `(RETURN, True)`.
-- `<main>` ends with `(HALT, None)` (not RETURN).
+- A `void` function returns with `(RETURN)`.
+- If control can reach the end of a void function, codegen adds `(RETURN)`.
+- `<main>` ends with `(HALT)`.
 
 ### 4.8 Local vs global resolution
 
-- Codegen tracks scopes the same way semantic does:
-  - a scope stack of local name sets, plus a set of known globals.
-  - entering a function pushes a scope containing its parameter names.
-  - a `VariableDeclaration` with `is_global` or at top level (no function scope)
-    names a global; otherwise a local in the current scope.
-  - `for` init declares a name in a loop scope (pushed/popped around the loop).
-- When emitting a name reference/assignment:
-  - if the name is found in any local scope (innermost wins) -> `LOAD_LOCAL` /
-    `STORE_LOCAL`.
-  - else -> `LOAD_GLOBAL` / `STORE_GLOBAL`.
-- This matches the resolver behavior of the semantic analyzer.
+- Codegen tracks scopes the same way the semantic check does: a scope per
+  function (its parameters), per block and per `for` loop.
+- A name found in a local scope is that local's register. Otherwise it is a
+  global: in `<main>` its register, in a function `GET_GLOBAL` / `SET_GLOBAL`.
+- A declaration's own value is computed before the new name exists:
+  `int x = x + 1;` inside a function reads the global `x`.
 - Every global exists from the start of the program with its default value
   (`0`, `0.0`, `""`, `false`), even one declared inside a function that has not
   run yet. The `= value` part runs when the declaration is reached. Example:
   `void setup() { global int bonus = 5; } println(bonus); setup(); println(bonus);`
   prints `0` then `5`.
-- A block cannot redeclare a name already declared in an outer block of the same
-  function; a local may share a name with a global.
+- In `<main>`, when a global is the left side of an operator and the right side
+  calls a function, the global is copied first: the function could change it,
+  and the left side must be read first. `g + f()` reads `g` before `f` runs.
+- Two locals with the same name in different blocks share a register.
+
+### 4.9 What the GVM checks when it loads a file
+
+Before running, the GVM checks every instruction: register numbers below
+`registers`, jump targets inside the code, `CALL` names an existing function
+with the right number of arguments, `GET_GLOBAL`/`SET_GLOBAL` name a global.
+A bad instruction becomes one that stops the program with a `Runtime error`
+when it is reached (`Invalid register`, `Invalid jump target`,
+`Unknown function 'x'`, `Function 'f' expected 1 argument(s), got 2`,
+`Unknown instruction: X`).
+
+Then it checks the types (`gvm/src/verify.rs`): it follows every path through
+the program and works out which types each register can hold. If every typed
+instruction is sure to get its type (always true for code from the compiler),
+the GVM runs a main loop without type checks. A hand-written file that might
+give `ADD_INT` a string still runs, with checks, and stops with
+`Runtime error: Operator 'ADD_INT' cannot be applied to string and int`.
 
 ## 5. Worked end-to-end: `factorial` and `run_demo` (from `examples/hello.gx`)
 
@@ -650,28 +484,17 @@ int factorial(int n) {
 
 Bytecode:
 ```
-factorial(params=["n"]):
-  0: (LOAD_LOCAL, "n")
-  1: (PUSH, 1)
-  2: (LE, None)
-  3: (JUMP_IF_FALSE, 7)
-  4: (PUSH, 1)
-  5: (RETURN, True)
-  6: (JUMP, 14)                  # skip else
-  7: (LOAD_LOCAL, "n")           # else body
-  8: (LOAD_LOCAL, "n")
-  9: (PUSH, 1)
- 10: (SUB, None)
- 11: (CALL, ("factorial", 1))
- 12: (MUL, None)
- 13: (RETURN, True)
- 14: (RETURN, False)              # implicit end-of-function safety (unreachable here)
+factorial(n):
+  registers: 2 (r0=n)
+    0: (JUMP_IF_GT_INT_K, [0, 1, 4])        # not n <= 1: go to else
+    1: (LOAD_CONST, [1, 1])
+    2: (RETURN, 1)                          # return 1
+    3: (JUMP, 8)                            # (never reached: both parts return)
+    4: (SUB_INT_K, [1, 0, 1])               # r1 = n - 1, the argument
+    5: (CALL, ['factorial', 1, 1, 1])       # r1 = factorial(r1)
+    6: (MUL_INT, [1, 0, 1])                 # r1 = n * r1
+    7: (RETURN, 1)
 ```
-
-Note: instruction 6 is harmless/unreachable because both branches return; codegen
-may or may not emit it depending on structure. Either is acceptable as long as
-behavior is correct. The important parts are the condition, both returns, and the
-recursive CALL.
 
 ### run_demo
 
@@ -711,108 +534,59 @@ void run_demo(int limit) {
 }
 ```
 
-Bytecode (one valid lowering):
+Bytecode:
 ```
-run_demo(params=["limit"]):
-  0:  (PUSH, 0)                  # int sum = 0
-  1:  (STORE_LOCAL, "sum")
-  2:  (PUSH, 1)                  # for init i = 1
-  3:  (STORE_LOCAL, "i")
-  4:  (LOAD_LOCAL, "i")          # for i condition
-  5:  (LOAD_LOCAL, "limit")
-  6:  (LE, None)
-  7:  (JUMP_IF_FALSE, 47)        # exit outer for
-  8:  (PUSH, 1)                  #   for init j = 1
-  9:  (STORE_LOCAL, "j")
- 10:  (LOAD_LOCAL, "j")          #   for j condition
- 11:  (LOAD_LOCAL, "i")
- 12:  (LE, None)
- 13:  (JUMP_IF_FALSE, 37)        #   exit inner for
- 14:  (LOAD_LOCAL, "j")          #     if (is_even(j))
- 15:  (CALL, ("is_even", 1))
- 16:  (JUMP_IF_FALSE, 24)        #     -> else
- 17:  (LOAD_LOCAL, "sum")        #     sum += j
- 18:  (LOAD_LOCAL, "j")
- 19:  (ADD, None)
- 20:  (STORE_LOCAL, "sum")
- 21:  (JUMP, 28)                 #     skip else
- 24:  (LOAD_LOCAL, "sum")        #     else: sum -= 1  (index shown as 24; contiguous in real emit)
- 25:  (PUSH, 1)
- 26:  (SUB, None)
- 27:  (STORE_LOCAL, "sum")
- 28:  (LOAD_LOCAL, "j")          #   j++
- 29:  (PUSH, 1)
- 30:  (ADD, None)
- 31:  (STORE_LOCAL, "j")
- 32:  (JUMP, 10)                 #   back to j condition
- 37:  (LOAD_GLOBAL, "total_runs")#   total_runs++  (after inner for)
- 38:  (PUSH, 1)
- 39:  (ADD, None)
- 40:  (STORE_GLOBAL, "total_runs")
- 41:  (LOAD_LOCAL, "i")          # i++
- 42:  (PUSH, 1)
- 43:  (ADD, None)
- 44:  (STORE_LOCAL, "i")
- 45:  (JUMP, 4)                  # back to i condition
- 47:  (PUSH, 100)                # int value = 100
- 48:  (STORE_LOCAL, "value")
- 49:  (LOAD_LOCAL, "value")      # value *= 2
- 50:  (PUSH, 2)
- 51:  (MUL, None)
- 52:  (STORE_LOCAL, "value")
- 53:  (LOAD_LOCAL, "value")      # value /= 4
- 54:  (PUSH, 4)
- 55:  (DIV, None)
- 56:  (STORE_LOCAL, "value")
- 57:  (LOAD_LOCAL, "value")      # value -= 10
- 58:  (PUSH, 10)
- 59:  (SUB, None)
- 60:  (STORE_LOCAL, "value")
- 61:  (PUSH, 3)                  # int countdown = 3
- 62:  (STORE_LOCAL, "countdown")
- 63:  (LOAD_LOCAL, "countdown")  # while condition: countdown > 0 && active
- 64:  (PUSH, 0)
- 65:  (GT, None)
- 66:  (JUMP_IF_FALSE, 70)        # && short-circuit false -> push False / jump past
- 67:  (LOAD_GLOBAL, "active")
- 68:  (JUMP, 71)
- 70:  (PUSH, False)              # (short-circuit result false)
- 71:  (JUMP_IF_FALSE, 84)        # while exit (condition false)
- 72:  (LOAD_LOCAL, "countdown")  # countdown--
- 73:  (PUSH, 1)
- 74:  (SUB, None)
- 75:  (STORE_LOCAL, "countdown")
- 76:  (LOAD_GLOBAL, "total_runs")# total_runs++
- 77:  (PUSH, 1)
- 78:  (ADD, None)
- 79:  (STORE_GLOBAL, "total_runs")
- 80:  (JUMP, 63)                 # back to while condition
- 84:  (LOAD_GLOBAL, "total_score") # total_score += bonus_rate * sum
- 85:  (LOAD_GLOBAL, "bonus_rate")
- 86:  (LOAD_LOCAL, "sum")
- 87:  (MUL, None)
- 88:  (ADD, None)
- 89:  (STORE_GLOBAL, "total_score")
- 90:  (PUSH, "sum: ")            # print("sum: ")
- 91:  (PRINT, None)
- 92:  (LOAD_LOCAL, "sum")        # println(sum)
- 93:  (PRINTLN, None)
- 94:  (PUSH, "value: ")          # print("value: ")
- 95:  (PRINT, None)
- 96:  (LOAD_LOCAL, "value")      # println(value)
- 97:  (PRINTLN, None)
- 98:  (RETURN, False)            # implicit void return
+run_demo(limit):
+  registers: 9 (r0=limit, r1=sum, r2=i, r3=j, r4=value, r5=countdown)
+    0: (LOAD_CONST, [1, 0])                 # int sum = 0
+    1: (LOAD_CONST, [2, 1])                 # i = 1
+    2: (JUMP_IF_LT_INT, [0, 2, 16])         # limit < i: skip the loop
+    3: (LOAD_CONST, [3, 1])                 # j = 1
+    4: (JUMP_IF_LT_INT, [2, 3, 12])         # i < j: skip the inner loop
+    5: (MOVE, [6, 3])                       # argument: j
+    6: (CALL, ['is_even', 6, 1, 6])
+    7: (JUMP_IF_FALSE, [6, 10])
+    8: (ADD_INT, [1, 1, 3])                 # sum += j
+    9: (JUMP, 11)
+   10: (SUB_INT_K, [1, 1, 1])               # sum -= 1
+   11: (INC_JUMP_IF_LE_INT, [3, 2, 5])      # j++; if j <= i go to 5
+   12: (GET_GLOBAL, [6, 'total_runs'])      # total_runs++
+   13: (ADD_INT_K, [6, 6, 1])
+   14: (SET_GLOBAL, ['total_runs', 6])
+   15: (INC_JUMP_IF_LE_INT, [2, 0, 3])      # i++; if i <= limit go to 3
+   16: (LOAD_CONST, [4, 100])               # int value = 100
+   17: (MUL_INT_K, [4, 4, 2])
+   18: (DIV_INT_K, [4, 4, 4])
+   19: (SUB_INT_K, [4, 4, 10])
+   20: (LOAD_CONST, [5, 3])                 # int countdown = 3
+   21: (JUMP, 26)                           # to the while test
+   22: (SUB_INT_K, [5, 5, 1])               # countdown--
+   23: (GET_GLOBAL, [6, 'total_runs'])      # total_runs++
+   24: (ADD_INT_K, [6, 6, 1])
+   25: (SET_GLOBAL, ['total_runs', 6])
+   26: (JUMP_IF_LE_INT_K, [5, 0, 29])       # countdown > 0 is false: leave
+   27: (GET_GLOBAL, [6, 'active'])
+   28: (JUMP_IF_TRUE, [6, 22])              # active: back to the body
+   29: (GET_GLOBAL, [6, 'total_score'])     # total_score += bonus_rate * sum
+   30: (GET_GLOBAL, [7, 'bonus_rate'])
+   31: (INT_TO_FLOAT, [8, 1])
+   32: (MUL_FLOAT, [7, 7, 8])
+   33: (ADD_FLOAT, [6, 6, 7])
+   34: (SET_GLOBAL, ['total_score', 6])
+   35: (LOAD_CONST, [6, 'sum: '])
+   36: (PRINT, 6)
+   37: (PRINTLN, 1)
+   38: (LOAD_CONST, [6, 'value: '])
+   39: (PRINT, 6)
+   40: (PRINTLN, 4)
+   41: (RETURN)
 ```
 
 Notes:
-- The indices above show the structure; real codegen emits contiguous indices
-  (the gaps at 22-23, 33-36, 46, 69, 81-83 in this hand layout are just shorthand
-  in the text — an actual emitter would produce sequential numbers). The
-  important property is that every jump target points at the correct instruction.
-- `is_even(j)` is a call used as an expression (its bool result stays on the
-  stack for `JUMP_IF_FALSE`).
-- `total_runs` / `total_score` / `bonus_rate` / `active` are globals;
-  `sum`/`i`/`j`/`value`/`countdown`/`limit` are locals.
-
-This matches the step-2 "done when" condition: `factorial` and `run_demo` can be
-translated by hand using this table.
+- `total_runs`, `total_score`, `bonus_rate` and `active` are globals, so the
+  function uses `GET_GLOBAL` / `SET_GLOBAL`. `sum`, `i`, `j`, `value`,
+  `countdown` and `limit` are registers.
+- `is_even(j)` is a call used as an expression: its bool result lands in `r6`
+  for `JUMP_IF_FALSE`.
+- The old stack bytecode (version 3) needed 88 instructions for `run_demo`;
+  this needs 42, and each one does more.
