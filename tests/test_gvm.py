@@ -1,4 +1,5 @@
 import os
+import tempfile
 import subprocess
 import sys
 
@@ -238,9 +239,47 @@ def test_cli_runtime_error():
         os.remove(bad)
 
 
+def test_cli_build_and_run_gnxb():
+    with tempfile.TemporaryDirectory() as folder:
+        gnx = os.path.join(folder, "hello.gnx")
+        with open(os.path.join(ROOT_DIR, "examples", "hello.gnx")) as f:
+            source = f.read()
+        with open(gnx, "w") as f:
+            f.write(source)
+        res = subprocess.run(
+            [sys.executable, "geo.py", "build", gnx],
+            cwd=ROOT_DIR, capture_output=True, text=True,
+        )
+        assert res.returncode == 0, res.stdout
+        gnxb = os.path.join(folder, "hello.gnxb")
+        assert os.path.exists(gnxb)
+        res = subprocess.run(
+            [sys.executable, "geo.py", "run", gnxb],
+            cwd=ROOT_DIR, capture_output=True, text=True,
+        )
+        assert res.returncode == 0, res.stdout
+        assert res.stdout == HELLO_EXPECTED, f"got {res.stdout!r}"
+
+
+def test_cli_run_invalid_gnxb():
+    with tempfile.TemporaryDirectory() as folder:
+        bad = os.path.join(folder, "bad.gnxb")
+        with open(bad, "w") as f:
+            f.write("not bytecode")
+        res = subprocess.run(
+            [sys.executable, "geo.py", "run", bad],
+            cwd=ROOT_DIR, capture_output=True, text=True,
+        )
+        assert res.returncode == 1
+        assert "is not a valid .gnxb file" in res.stdout
+        assert "Traceback" not in res.stderr
+
+
 check("CLI run hello.gnx", test_cli_run_hello)
 check("CLI check hello.gnx", test_cli_check_hello)
 check("CLI runtime error clean", test_cli_runtime_error)
+check("CLI build then run hello.gnxb", test_cli_build_and_run_gnxb)
+check("CLI rejects invalid .gnxb", test_cli_run_invalid_gnxb)
 
 print(f"\nResults: {passed} passed, {failed} failed")
 if failed:

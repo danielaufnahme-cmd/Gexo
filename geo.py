@@ -1,3 +1,5 @@
+import json
+import os
 import sys
 
 from compiler.lexer import lex
@@ -27,10 +29,56 @@ def check_file(gnx_file):
     print(f"global variables: {analyzer.global_variables}")
 
 
-def run_file(gnx_file):
+BYTECODE_FORMAT = "gnxb"
+BYTECODE_VERSION = 1
+
+
+def build_file(gnx_file):
     with open(gnx_file, "r") as f:
         source = f.read()
     _, _, bytecode = compile_source(source)
+    gnxb_file = os.path.splitext(gnx_file)[0] + ".gnxb"
+    data = {
+        "format": BYTECODE_FORMAT,
+        "version": BYTECODE_VERSION,
+        "functions": bytecode,
+    }
+    with open(gnxb_file, "w") as f:
+        json.dump(data, f, indent=1)
+    print(f"Built {gnxb_file}")
+
+
+def load_bytecode(gnxb_file):
+    with open(gnxb_file, "r") as f:
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError:
+            raise GVMError(f"'{gnxb_file}' is not a valid .gnxb file")
+    if not isinstance(data, dict) or data.get("format") != BYTECODE_FORMAT:
+        raise GVMError(f"'{gnxb_file}' is not a valid .gnxb file")
+    if data.get("version") != BYTECODE_VERSION:
+        raise GVMError(
+            f"'{gnxb_file}' has bytecode version {data.get('version')}, "
+            f"but this GVM runs version {BYTECODE_VERSION}; build it again"
+        )
+    functions = data["functions"]
+    for function in functions.values():
+        code = []
+        for op, arg in function["code"]:
+            if isinstance(arg, list):
+                arg = tuple(arg)
+            code.append((op, arg))
+        function["code"] = code
+    return functions
+
+
+def run_file(file):
+    if file.endswith(".gnxb"):
+        bytecode = load_bytecode(file)
+    else:
+        with open(file, "r") as f:
+            source = f.read()
+        _, _, bytecode = compile_source(source)
     vm = GVM(bytecode)
     vm.run()
 
@@ -38,11 +86,12 @@ def run_file(gnx_file):
 def main(argv):
     if len(argv) < 2:
         print("GEONEX: no file to compile given")
-        print("Usage: python geo.py [check|run] <file.gnx>")
+        print("Usage: python geo.py [check|build|run] <file.gnx>")
+        print("       python geo.py run <file.gnxb>")
         sys.exit(1)
 
     command = argv[1]
-    if command in ("check", "run"):
+    if command in ("check", "build", "run"):
         if len(argv) < 3:
             print(f"GEONEX: no file to {command} given")
             sys.exit(1)
@@ -55,6 +104,8 @@ def main(argv):
     try:
         if command == "run":
             run_file(gnx_file)
+        elif command == "build":
+            build_file(gnx_file)
         else:
             check_file(gnx_file)
     except FileNotFoundError:

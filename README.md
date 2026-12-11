@@ -250,11 +250,20 @@ To check a Geonex file (lexer, parser and semantic analysis; prints the function
 python geo.py check path/to/file.gnx
 ```
 
-To compile and run a Geonex file:
+To compile and run a Geonex file in one step:
 
 ```sh
 python geo.py run path/to/file.gnx
 ```
+
+To compile a Geonex file to bytecode first and run it later (like Java's `.class` files):
+
+```sh
+python geo.py build path/to/file.gnx    # writes path/to/file.gnxb
+python geo.py run path/to/file.gnxb     # runs the bytecode on the GVM
+```
+
+A `.gnxb` file is JSON with a format name and version, so a file built by an older version is rejected with a clear message.
 
 Errors are printed as `Syntax error: ...`, `Semantic error: ...` or `Runtime error: ...`.
 
