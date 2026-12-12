@@ -108,8 +108,14 @@ fn run_jit(program: &Program, format: ErrorFormat) -> String {
             JIT_CONTEXT.with(|c| c.set(Some((program as *const Program, format))));
             gexo_rt::set_error_hook(jit_error);
             compiled.run();
+            if std::env::var_os("GVM_GC_STATS").is_some() || std::env::var_os("GVM_LIVE_STRINGS").is_some() {
+                let (collections, peak) = native::jit::Compiled::finish_arrays();
+                if std::env::var_os("GVM_GC_STATS").is_some() {
+                    eprintln!("gc: {} collections, peak {} bytes", collections, peak);
+                }
+            }
             if std::env::var_os("GVM_LIVE_STRINGS").is_some() {
-                // For the leak tests.
+                // For the leak tests (after every array is freed).
                 eprintln!("live strings: {}", native::jit::Compiled::live_strings());
             }
             process::exit(0);
@@ -209,6 +215,10 @@ fn main() {
     let result = run(&program, &mode, &mut *out);
     let _ = out.flush();
     drop(out);
+    if std::env::var_os("GVM_GC_STATS").is_some() {
+        let stats = gvm::heap::last_stats();
+        eprintln!("gc: {} collections, peak {} bytes", stats.collections, stats.peak_bytes);
+    }
     if let Err(e) = result {
         report(&program, &e, format);
     }

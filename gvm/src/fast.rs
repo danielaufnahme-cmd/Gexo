@@ -33,9 +33,10 @@
 use std::io::Write;
 use std::rc::Rc;
 
-use crate::verify::{Analysis, BOOL, FLOAT, INT, NULL, STR, UNDEFINED};
-use crate::errors::{CALL_DEPTH, DIV_ZERO};
-use crate::{append, float_mod, format_float, overflow, Instr, Program, Reg, RunError, MAX_FRAMES, NO_REGISTER};
+use crate::heap::Heap;
+use crate::verify::{Analysis, ARR, BOOL, FLOAT, INT, NULL, STR, UNDEFINED};
+use crate::errors::{CALL_DEPTH, DIV_ZERO, INVALID_CHAR};
+use crate::{append, float_mod, format_float, overflow, to_char, Instr, Program, Reg, RunError, MAX_FRAMES, NO_REGISTER};
 
 /// One typed instruction. Like `Instr`, but every instruction that works on
 /// any type is split by the type `verify` found. 16 bytes each.
@@ -81,6 +82,8 @@ pub enum Op {
     RDivFloatK { d: Reg, a: Reg, k: f64 },
     NegFloat { d: Reg, s: Reg },
     IntToFloat { d: Reg, s: Reg },
+    IntToChar { d: Reg, s: Reg },
+    CharToString { d: Reg, s: Reg },
 
     Concat { d: Reg, a: Reg, b: Reg },
     ConcatK { d: Reg, a: Reg, k: u32 },
@@ -124,6 +127,11 @@ pub enum Op {
 
     /// `d` is never `NO_REGISTER`: a thrown-away result goes to the spare register.
     Call { function: u32, first: Reg, d: Reg },
+    /// A standard library builtin (`crate::builtins`); `d` is never
+    /// `NO_REGISTER` (a thrown-away result goes to the spare register).
+    Builtin { b: u16, first: Reg, d: Reg },
+    /// A C function (`Program::c_functions[c]`); `d` as for `Builtin`.
+    CCall { c: u16, first: Reg, d: Reg },
     /// Return a word / a string / both / nothing (writes the word 0).
     /// `n`: how many string slots of the window to empty first (0 for a
     /// function that never holds a string).
@@ -138,6 +146,37 @@ pub enum Op {
     Fail { m: u32 },
     /// An instruction `verify` found can never run.
     Unreachable,
+
+    /// Arrays: a register holds an array's handle as a word (see heap.rs).
+    /// `kind` is an element kind (`gexo_rt::ARR_*`).
+    ArrNew { d: Reg, n: Reg, kind: u8, inner: u8 },
+    ArrLit { d: Reg, first: Reg, count: u16, kind: u8 },
+    ArrGetWord { d: Reg, a: Reg, i: Reg, kind: u8 },
+    ArrGetStr { d: Reg, a: Reg, i: Reg },
+    /// `kind`: the kind of the value `verify` found (checked against the array's).
+    ArrSetWord { a: Reg, i: Reg, s: Reg, kind: u8 },
+    ArrSetStr { a: Reg, i: Reg, s: Reg },
+    ArrLen { d: Reg, a: Reg },
+    ArrPushWord { a: Reg, s: Reg, kind: u8 },
+    ArrPushStr { a: Reg, s: Reg },
+    ArrPopWord { d: Reg, a: Reg, kind: u8 },
+    ArrPopStr { d: Reg, a: Reg },
+
+    /// Objects: a register holds an object's handle as a word, like an
+    /// array's. `class` indexes `Program::classes`.
+    ObjNew { d: Reg, class: u32 },
+    ObjNull { d: Reg },
+    /// An int, float or bool field, or a reference (`op` names the
+    /// instruction for a mismatch: `gexo_rt::object_op_name`).
+    ObjGetWord { d: Reg, o: Reg, class: u32, field: u16, op: u8 },
+    ObjGetStr { d: Reg, o: Reg, class: u32, field: u16 },
+    ObjSetWord { o: Reg, s: Reg, class: u32, field: u16 },
+    ObjSetRef { o: Reg, s: Reg, class: u32, field: u16 },
+    ObjSetStr { o: Reg, s: Reg, class: u32, field: u16 },
+    ObjCheck { o: Reg, class: u32 },
+    /// A Python instruction (`Program::py[info]`); `d` is never
+    /// `NO_REGISTER` (a thrown-away result goes to the spare register).
+    Py { d: Reg, info: u32 },
 }
 
 const _: () = assert!(std::mem::size_of::<Op>() == 16);
@@ -146,6 +185,9 @@ pub struct FastFunction {
     pub code: Vec<Op>,
     /// Size of the window: the function's registers plus the spare one.
     pub registers: usize,
+    /// Registers that may hold an array: the garbage collector's roots in
+    /// this function's window.
+    pub arrays: Vec<Reg>,
 }
 
 pub struct FastProgram {
@@ -208,6 +250,7 @@ pub fn lower(program: &Program, analysis: &Analysis) -> Option<FastProgram> {
                 Instr::Not { s, .. } | Instr::Print { s } | Instr::Println { s } if never(&[s]) => Op::Unreachable,
                 Instr::JumpIfTrue { a, .. } | Instr::JumpIfFalse { a, .. } if never(&[a]) => Op::Unreachable,
                 Instr::Eq { a, b, .. } | Instr::Ne { a, b, .. } if never(&[a, b]) => Op::Unreachable,
+                Instr::ArrSet { s, .. } | Instr::ArrPush { s, .. } if never(&[s]) => Op::Unreachable,
                 Instr::Move { d, s } => match class(t(s)) {
                     Class::Word => Op::Move { d, s },
                     Class::Str => Op::MoveStr { d, s },
@@ -255,6 +298,11 @@ pub fn lower(program: &Program, analysis: &Analysis) -> Option<FastProgram> {
                 Instr::RDivFloatK { d, a, k } => Op::RDivFloatK { d, a, k },
                 Instr::NegFloat { d, s } => Op::NegFloat { d, s },
                 Instr::IntToFloat { d, s } => Op::IntToFloat { d, s },
+                Instr::IntToChar { d, s } => Op::IntToChar { d, s },
+                Instr::CharToString { d, s } => {
+                    has_strings = true;
+                    Op::CharToString { d, s }
+                }
                 Instr::Concat { d, a, b } => Op::Concat { d, a, b },
                 Instr::ConcatK { d, a, k } => Op::ConcatK { d, a, k },
                 Instr::Not { d, s } if t(s) == BOOL => Op::Not { d, s },
@@ -266,6 +314,9 @@ pub fn lower(program: &Program, analysis: &Analysis) -> Option<FastProgram> {
                         (BOOL, BOOL) => Op::NeWord { d, a, b },
                         (STR, STR) if eq => Op::EqStr { d, a, b },
                         (STR, STR) => Op::NeStr { d, a, b },
+                        // Arrays: the same array (handles compared).
+                        (ARR, ARR) if eq => Op::EqWord { d, a, b },
+                        (ARR, ARR) => Op::NeWord { d, a, b },
                         _ => return None,
                     }
                 }
@@ -306,6 +357,30 @@ pub fn lower(program: &Program, analysis: &Analysis) -> Option<FastProgram> {
                     let d = if d == NO_REGISTER { spare } else { d };
                     Op::Call { function, first, d }
                 }
+                Instr::Builtin { b, first, d } => {
+                    let entry = &crate::builtins::BUILTINS[b as usize];
+                    let args: Vec<Reg> = (0..entry.params.len() as Reg).map(|i| first + i).collect();
+                    if never(&args) {
+                        Op::Unreachable
+                    } else {
+                        has_strings |= entry.result == crate::builtins::Ty::Str
+                            || entry.params.contains(&crate::builtins::Ty::Str);
+                        let d = if d == NO_REGISTER { spare } else { d };
+                        Op::Builtin { b, first, d }
+                    }
+                }
+                Instr::CCall { c, first, d } => {
+                    let entry = &program.c_functions[c as usize];
+                    let args: Vec<Reg> = (0..entry.params.len() as Reg).map(|i| first + i).collect();
+                    if never(&args) {
+                        Op::Unreachable
+                    } else {
+                        has_strings |= entry.result == gexo_rt::cffi::CType::Str
+                            || entry.params.contains(&gexo_rt::cffi::CType::Str);
+                        let d = if d == NO_REGISTER { spare } else { d };
+                        Op::CCall { c, first, d }
+                    }
+                }
                 Instr::Return { s } => match class(t(s)) {
                     Class::Word => Op::Return { s, n: 0 },
                     Class::Str => Op::ReturnStr { s, n: 0 },
@@ -314,7 +389,7 @@ pub fn lower(program: &Program, analysis: &Analysis) -> Option<FastProgram> {
                 Instr::ReturnVoid => Op::ReturnVoid { n: 0 },
                 Instr::Print { s } | Instr::Println { s } => {
                     let kind = t(s);
-                    if ![INT, FLOAT, BOOL, STR, NULL].contains(&kind) {
+                    if ![INT, FLOAT, BOOL, STR, NULL, ARR].contains(&kind) {
                         return None;
                     }
                     Op::Print { s, kind, newline: matches!(instr, Instr::Println { .. }) }
@@ -322,6 +397,53 @@ pub fn lower(program: &Program, analysis: &Analysis) -> Option<FastProgram> {
                 Instr::PrintlnEmpty => Op::PrintlnEmpty,
                 Instr::Halt => Op::Halt,
                 Instr::Fail { m } => Op::Fail { m },
+                Instr::ArrNew { d, n, kind, inner } => Op::ArrNew { d, n, kind, inner },
+                Instr::ArrLit { d, first, count, kind } => Op::ArrLit { d, first, count, kind },
+                Instr::ArrGet { d, a, i, kind: gexo_rt::ARR_STR } => {
+                    has_strings = true;
+                    Op::ArrGetStr { d, a, i }
+                }
+                Instr::ArrGet { d, a, i, kind } => Op::ArrGetWord { d, a, i, kind },
+                Instr::ArrPop { d, a, kind: gexo_rt::ARR_STR } => {
+                    has_strings = true;
+                    Op::ArrPopStr { d, a }
+                }
+                Instr::ArrPop { d, a, kind } => Op::ArrPopWord { d, a, kind },
+                Instr::ArrLen { d, a } => Op::ArrLen { d, a },
+                Instr::ArrSet { a, i, s } => match value_kind(t(s))? {
+                    gexo_rt::ARR_STR => Op::ArrSetStr { a, i, s },
+                    kind => Op::ArrSetWord { a, i, s, kind },
+                },
+                Instr::ArrPush { a, s } => match value_kind(t(s))? {
+                    gexo_rt::ARR_STR => Op::ArrPushStr { a, s },
+                    kind => Op::ArrPushWord { a, s, kind },
+                },
+                Instr::ObjNew { d, class } => Op::ObjNew { d, class },
+                Instr::ObjNull { d } => Op::ObjNull { d },
+                Instr::ObjGet { d, o, class, field, kind: gexo_rt::ARR_STR } => {
+                    has_strings = true;
+                    Op::ObjGetStr { d, o, class, field }
+                }
+                Instr::ObjGet { d, o, class, field, kind } => {
+                    Op::ObjGetWord { d, o, class, field, op: gexo_rt::array_get_op(kind) as u8 }
+                }
+                Instr::ObjSet { o, s, class, field, kind } => match kind {
+                    gexo_rt::ARR_STR => Op::ObjSetStr { o, s, class, field },
+                    gexo_rt::ARR_ARR => Op::ObjSetRef { o, s, class, field },
+                    _ => Op::ObjSetWord { o, s, class, field },
+                },
+                Instr::ObjCheck { o, class } => Op::ObjCheck { o, class },
+                Instr::Py { d, info } => {
+                    let py = &program.py[info as usize];
+                    let args: Vec<Reg> = py.args.iter().map(|&(r, _)| r).collect();
+                    if never(&args) {
+                        Op::Unreachable
+                    } else {
+                        has_strings |= py.ret == gexo_rt::PY_T_STR || py.args.iter().any(|&(_, c)| c == gexo_rt::PY_T_STR);
+                        let d = if d == NO_REGISTER { spare } else { d };
+                        Op::Py { d, info }
+                    }
+                }
             };
             code.push(op);
         }
@@ -337,9 +459,64 @@ pub fn lower(program: &Program, analysis: &Analysis) -> Option<FastProgram> {
                 }
             }
         }
-        functions.push(FastFunction { code, registers: window });
+        let arrays = array_registers(program, analysis, index);
+        functions.push(FastFunction { code, registers: window, arrays });
     }
     Some(FastProgram { functions, main: program.main })
+}
+
+/// The array kind of a value stored into an array, if its type is one
+/// known type.
+fn value_kind(types: u8) -> Option<u8> {
+    Some(match types {
+        INT => gexo_rt::ARR_INT,
+        FLOAT => gexo_rt::ARR_FLOAT,
+        BOOL => gexo_rt::ARR_BOOL,
+        STR => gexo_rt::ARR_STR,
+        ARR => gexo_rt::ARR_ARR,
+        _ => return None,
+    })
+}
+
+/// The registers of function `index` that may ever hold an array (for
+/// `<main>` also every global that may), in order.
+pub fn array_registers(program: &Program, analysis: &Analysis, index: usize) -> Vec<Reg> {
+    let f = &program.functions[index];
+    let mut regs = vec![false; f.registers];
+    for state in analysis.states[index].iter().flatten() {
+        for (r, &t) in state.iter().enumerate() {
+            regs[r] |= t & ARR != 0;
+        }
+    }
+    if index == program.main {
+        for (g, &t) in analysis.summary.globals.iter().enumerate() {
+            regs[g] |= t & ARR != 0;
+        }
+    }
+    (0..f.registers as Reg).filter(|&r| regs[r as usize]).collect()
+}
+
+/// A garbage collection in the fast loop. The roots are the array
+/// registers (`FastFunction::arrays`) of every running function's window:
+/// the running one at `pc`/`base`, and one per waiting call in `frames`.
+#[cold]
+#[inline(never)]
+fn collect(fast: &FastProgram, heap: &mut Heap, words: &[u64], frames: &[Frame], pc: *const Op, base: usize) {
+    let function_at = |pc: *const Op| {
+        let p = pc as usize;
+        fast.functions.iter().find(|f| {
+            let start = f.code.as_ptr() as usize;
+            p > start && p <= start + f.code.len() * std::mem::size_of::<Op>()
+        })
+    };
+    let mut roots = Vec::new();
+    let windows = std::iter::once((pc, base)).chain(frames.iter().map(|f| (f.pc, f.base as usize)));
+    for (pc, base) in windows {
+        if let Some(f) = function_at(pc) {
+            roots.extend(f.arrays.iter().filter_map(|&r| words.get(base + r as usize).copied()));
+        }
+    }
+    heap.collect(roots);
 }
 
 // The main loop starts on a 4 kB boundary (its own section, aligned here).
@@ -390,10 +567,10 @@ fn error_frames(fast: &FastProgram, pc: *const Op, frames: &[Frame]) -> Vec<(u32
 }
 
 /// Runs a lowered program.
-pub fn execute(fast: &FastProgram, program: &Program, out: &mut dyn Write) -> Result<(), RunError> {
+pub fn execute(fast: &FastProgram, program: &Program, out: &mut dyn Write, heap: &mut Heap) -> Result<(), RunError> {
     let mut frames: Vec<Frame> = Vec::with_capacity(MAX_FRAMES);
     let mut failed_at: *const Op = std::ptr::null();
-    execute_loop(fast, program, out, &mut frames, &mut failed_at)
+    execute_loop(fast, program, out, &mut frames, &mut failed_at, heap)
         .map_err(|message| {
             // `failed_at` is unset only for the test hooks' errors.
             let frames = if failed_at.is_null() { Vec::new() } else { error_frames(fast, failed_at, &frames) };
@@ -412,6 +589,7 @@ fn execute_loop(
     out: &mut dyn Write,
     frames: &mut Vec<Frame>,
     failed_at: &mut *const Op,
+    heap: &mut Heap,
 ) -> Result<(), String> {
     let main = &fast.functions[fast.main];
     let size = main.registers.max(1024);
@@ -525,6 +703,22 @@ fn execute_loop(
         }};
     }
 
+    macro_rules! heap_try {
+        ($e:expr) => {
+            match $e {
+                Ok(v) => v,
+                Err(message) => fail!(message),
+            }
+        };
+    }
+    macro_rules! maybe_collect {
+        () => {
+            if heap.wants_collection() {
+                collect(fast, heap, &words, frames, pc, base);
+            }
+        };
+    }
+
     loop {
 
         #[cfg(test)]
@@ -632,6 +826,19 @@ fn execute_loop(
             }
             Op::NegFloat { d, s } => set!(d, (-float!(s)).to_bits()),
             Op::IntToFloat { d, s } => set!(d, (int!(s) as f64).to_bits()),
+            Op::IntToChar { d, s } => {
+                let x = int!(s);
+                if to_char(x).is_none() {
+                    fail!(INVALID_CHAR);
+                }
+                set!(d, x as u64);
+            }
+            Op::CharToString { d, s } => {
+                let Some(c) = to_char(int!(s)) else {
+                    fail!(INVALID_CHAR);
+                };
+                set_str!(d, Some(Rc::new(c.to_string())));
+            }
 
             Op::Concat { d, a, b } => {
                 #[cfg(test)]
@@ -842,6 +1049,51 @@ fn execute_loop(
                     rs = gs.add(base);
                 }
             }
+            Op::Builtin { b, first, d } => {
+                use crate::builtins::{self, Arg, Ret, Ty};
+                let entry = &builtins::BUILTINS[b as usize];
+                let mut args: [Arg; 3] = [Arg::Int(0); 3];
+                for (i, ty) in entry.params.iter().enumerate() {
+                    let r = first as usize + i;
+                    args[i] = match ty {
+                        Ty::Int => Arg::Int(int!(r)),
+                        Ty::Float => Arg::Float(float!(r)),
+                        Ty::Bool => Arg::Bool(w!(r) != 0),
+                        _ => Arg::Str(s!(r).as_str()),
+                    };
+                }
+                let result = builtins::call(b, &args[..entry.params.len()], out);
+                match result {
+                    Err(message) => fail!(message),
+                    Ok(Ret::Int(x)) => set!(d, x as u64),
+                    Ok(Ret::Float(x)) => set!(d, x.to_bits()),
+                    Ok(Ret::Bool(x)) => set!(d, x as u64),
+                    Ok(Ret::Str(x)) => set_str!(d, Some(Rc::new(x))),
+                    Ok(Ret::Void) => set!(d, 0),
+                }
+            }
+            Op::CCall { c, first, d } => {
+                use crate::builtins::{Arg, Ret, Ty};
+                let entry = &program.c_functions[c as usize];
+                let mut args: [Arg; gexo_rt::cffi::MAX_PARAMS] = [Arg::Int(0); gexo_rt::cffi::MAX_PARAMS];
+                for (i, &ty) in entry.params.iter().enumerate() {
+                    let r = first as usize + i;
+                    args[i] = match crate::ffi_c::gexo_type(ty) {
+                        Ty::Int => Arg::Int(int!(r)),
+                        Ty::Float => Arg::Float(float!(r)),
+                        Ty::Bool => Arg::Bool(w!(r) != 0),
+                        _ => Arg::Str(s!(r).as_str()),
+                    };
+                }
+                match crate::ffi_c::call(entry, &args[..entry.params.len()]) {
+                    Err(message) => fail!(message),
+                    Ok(Ret::Int(x)) => set!(d, x as u64),
+                    Ok(Ret::Float(x)) => set!(d, x.to_bits()),
+                    Ok(Ret::Bool(x)) => set!(d, x as u64),
+                    Ok(Ret::Str(x)) => set_str!(d, Some(Rc::new(x))),
+                    Ok(Ret::Void) => set!(d, 0),
+                }
+            }
             Op::Return { s, n } => {
                 let v = w!(s);
                 ret!(n, d => { set!(d, v) });
@@ -868,6 +1120,11 @@ fn execute_loop(
                     FLOAT => write_out!("{}{}", format_float(float!(s)), end),
                     BOOL => write_out!("{}{}", if w!(s) != 0 { "true" } else { "false" }, end),
                     STR => write_out!("{}{}", s!(s), end),
+                    ARR => {
+                        let mut text = String::new();
+                        heap_try!(heap.format(w!(s), &mut text));
+                        write_out!("{}{}", text, end)
+                    }
                     _ => write_out!("None{}", end),
                 }
             }
@@ -875,6 +1132,112 @@ fn execute_loop(
             Op::Halt => return Ok(()),
             Op::Fail { m } => fail!(program.messages[m as usize].clone()),
             Op::Unreachable => fail!("Internal error: unreachable instruction"),
+
+            Op::ArrNew { d, n, kind, inner } => {
+                maybe_collect!();
+                let h = heap_try!(heap.new_array(kind, inner, int!(n)));
+                set!(d, h);
+            }
+            Op::ArrLit { d, first, count, kind } => {
+                maybe_collect!();
+                let elems = if kind == gexo_rt::ARR_STR {
+                    let mut v = Vec::with_capacity(count as usize);
+                    for i in first..first + count {
+                        v.push(s!(i).clone());
+                    }
+                    crate::heap::Elems::Strs(v)
+                } else {
+                    crate::heap::Elems::Words((first..first + count).map(|i| w!(i)).collect())
+                };
+                let h = heap.alloc(crate::heap::Array { kind, elems });
+                set!(d, h);
+            }
+            Op::ArrGetWord { d, a, i, kind } => {
+                let op = gexo_rt::array_op_name(gexo_rt::array_get_op(kind));
+                let v = heap_try!(heap.get_word(w!(a), int!(i), kind, op));
+                set!(d, v);
+            }
+            Op::ArrGetStr { d, a, i } => {
+                let v = heap_try!(heap.get_str(w!(a), int!(i), "ARR_GET_STR")).clone();
+                set_str!(d, Some(v));
+            }
+            Op::ArrSetWord { a, i, s, kind } => heap_try!(heap.set_word(w!(a), int!(i), kind, w!(s))),
+            Op::ArrSetStr { a, i, s } => {
+                let v = s!(s).clone();
+                heap_try!(heap.set_str(w!(a), int!(i), v))
+            }
+            Op::ArrLen { d, a } => {
+                let n = heap_try!(heap.len(w!(a)));
+                set!(d, n as u64);
+            }
+            Op::ArrPushWord { a, s, kind } => {
+                maybe_collect!();
+                heap_try!(heap.push_word(w!(a), kind, w!(s)))
+            }
+            Op::ArrPushStr { a, s } => {
+                maybe_collect!();
+                let v = s!(s).clone();
+                heap_try!(heap.push_str(w!(a), v))
+            }
+            Op::ArrPopWord { d, a, kind } => {
+                let op = gexo_rt::array_op_name(7 + gexo_rt::array_get_op(kind));
+                let v = heap_try!(heap.pop_word(w!(a), kind, op));
+                set!(d, v);
+            }
+            Op::ObjNew { d, class } => {
+                maybe_collect!();
+                let h = heap.new_object(class);
+                set!(d, h);
+            }
+            Op::ObjNull { d } => set!(d, crate::heap::NULL),
+            Op::ObjGetWord { d, o, class, field, op } => {
+                let v = match heap_try!(heap.field(w!(o), class, field, op as i32)) {
+                    crate::heap::Field::W(x) | crate::heap::Field::R(x) => *x,
+                    crate::heap::Field::S(_) => fail!(broken()),
+                };
+                set!(d, v);
+            }
+            Op::ObjGetStr { d, o, class, field } => {
+                let v = match heap_try!(heap.field(w!(o), class, field, 3)) {
+                    crate::heap::Field::S(x) => x.clone(),
+                    _ => fail!(broken()),
+                };
+                set_str!(d, Some(v));
+            }
+            Op::ObjSetWord { o, s, class, field } => {
+                heap_try!(heap.set_field(w!(o), class, field, crate::heap::Field::W(w!(s))))
+            }
+            Op::ObjSetRef { o, s, class, field } => {
+                heap_try!(heap.set_field(w!(o), class, field, crate::heap::Field::R(w!(s))))
+            }
+            Op::ObjSetStr { o, s, class, field } => {
+                let v = s!(s).clone();
+                heap_try!(heap.set_field(w!(o), class, field, crate::heap::Field::S(v)))
+            }
+            Op::ObjCheck { o, class } => heap_try!(heap.check_object(w!(o), class)),
+            Op::ArrPopStr { d, a } => {
+                let v = heap_try!(heap.pop_str(w!(a), "ARR_POP_STR"));
+                set_str!(d, Some(v));
+            }
+            Op::Py { d, info } => {
+                use crate::ffi_py::{Arg, Ret};
+                let info = &program.py[info as usize];
+                let mut args: Vec<Arg> = Vec::with_capacity(info.args.len());
+                for &(r, code) in &info.args {
+                    args.push(if code == gexo_rt::PY_T_STR { Arg::Str(s!(r).as_str()) } else { Arg::Word(w!(r)) });
+                }
+                let result = crate::ffi_py::exec(program, info, &args, heap, out);
+                drop(args);
+                match heap_try!(result) {
+                    Ret::Word(v) => set!(d, v),
+                    Ret::Str(x) => set_str!(d, Some(Rc::new(x))),
+                    Ret::Obj(o) => {
+                        maybe_collect!();
+                        let h = heap.alloc_py(o);
+                        set!(d, h);
+                    }
+                }
+            }
         }
     }
 }

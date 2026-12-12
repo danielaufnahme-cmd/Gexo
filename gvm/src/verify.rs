@@ -30,7 +30,22 @@ pub const BOOL: u8 = 4;
 pub const STR: u8 = 8;
 pub const NULL: u8 = 16;
 pub const UNDEFINED: u8 = 32;
-pub const ANY: u8 = 63;
+/// A reference: an array (of any element kind: the heap and compiled code
+/// check the kind of every element they read or write), an object (they
+/// check its class) or `null`.
+pub const ARR: u8 = 64;
+pub const ANY: u8 = 127;
+
+/// The type of a value read from an array of `kind` (`gexo_rt::ARR_*`).
+pub fn element_type(kind: u8) -> u8 {
+    match kind {
+        gexo_rt::ARR_INT => INT,
+        gexo_rt::ARR_FLOAT => FLOAT,
+        gexo_rt::ARR_BOOL => BOOL,
+        gexo_rt::ARR_STR => STR,
+        _ => ARR,
+    }
+}
 
 /// Beyond this many (instruction x register) entries, summed over all
 /// functions, the check is skipped and the program just runs with all type
@@ -58,6 +73,18 @@ pub struct Analysis {
     /// True if no global can ever be read while it is undefined: every
     /// `GET_GLOBAL`, and every call out of `<main>`, sees all globals set.
     pub globals_always_set: bool,
+}
+
+/// The type set of a builtin's argument or result type.
+pub fn type_bits(ty: crate::builtins::Ty) -> u8 {
+    use crate::builtins::Ty;
+    match ty {
+        Ty::Int => INT,
+        Ty::Float => FLOAT,
+        Ty::Bool => BOOL,
+        Ty::Str => STR,
+        Ty::Void => NULL,
+    }
 }
 
 /// Checks the types of the whole program. `None` if some typed instruction
@@ -196,6 +223,14 @@ fn check_function(program: &Program, function: usize, summary: &mut Summary) -> 
                 need(s, INT, &state);
                 write = Some((d, FLOAT));
             }
+            Instr::IntToChar { d, s } => {
+                need(s, INT, &state);
+                write = Some((d, INT));
+            }
+            Instr::CharToString { d, s } => {
+                need(s, INT, &state);
+                write = Some((d, STR));
+            }
             Instr::Concat { d, a, b } => {
                 need(a, STR, &state);
                 need(b, STR, &state);
@@ -294,6 +329,24 @@ fn check_function(program: &Program, function: usize, summary: &mut Summary) -> 
                     write = Some((d, summary.returns[callee]));
                 }
             }
+            Instr::Builtin { b, first, d } => {
+                let entry = &crate::builtins::BUILTINS[b as usize];
+                for (i, &ty) in entry.params.iter().enumerate() {
+                    need(first + i as Reg, type_bits(ty), &state);
+                }
+                if d != NO_REGISTER {
+                    write = Some((d, type_bits(entry.result)));
+                }
+            }
+            Instr::CCall { c, first, d } => {
+                let entry = &program.c_functions[c as usize];
+                for (i, &ty) in entry.params.iter().enumerate() {
+                    need(first + i as Reg, type_bits(crate::ffi_c::gexo_type(ty)), &state);
+                }
+                if d != NO_REGISTER {
+                    write = Some((d, type_bits(crate::ffi_c::gexo_type(entry.result))));
+                }
+            }
             Instr::Return { s } => {
                 summary.returns[function] |= state[s as usize];
                 next = false;
@@ -303,6 +356,58 @@ fn check_function(program: &Program, function: usize, summary: &mut Summary) -> 
                 next = false;
             }
             Instr::Print { .. } | Instr::Println { .. } | Instr::PrintlnEmpty => {}
+
+            Instr::ArrNew { d, n, .. } => {
+                need(n, INT, &state);
+                write = Some((d, ARR));
+            }
+            Instr::ArrLit { d, first, count, kind } => {
+                for r in first..first + count {
+                    need(r, element_type(kind), &state);
+                }
+                write = Some((d, ARR));
+            }
+            Instr::ArrGet { d, a, i, kind } => {
+                need(a, ARR, &state);
+                need(i, INT, &state);
+                write = Some((d, element_type(kind)));
+            }
+            // The value's type is checked against the array's kind at run
+            // time; `fast::lower` needs it to be one known type.
+            Instr::ArrSet { a, i, .. } => {
+                need(a, ARR, &state);
+                need(i, INT, &state);
+            }
+            Instr::ArrPush { a, .. } => need(a, ARR, &state),
+            Instr::ArrLen { d, a } => {
+                need(a, ARR, &state);
+                write = Some((d, INT));
+            }
+            Instr::ArrPop { d, a, kind } => {
+                need(a, ARR, &state);
+                write = Some((d, element_type(kind)));
+            }
+            // Objects share the type of arrays: a reference (`ARR`). The
+            // heap and compiled code check the class of every object used.
+            Instr::ObjNew { d, .. } | Instr::ObjNull { d } => write = Some((d, ARR)),
+            Instr::ObjGet { d, o, kind, .. } => {
+                need(o, ARR, &state);
+                write = Some((d, element_type(kind)));
+            }
+            Instr::ObjSet { o, s, kind, .. } => {
+                need(o, ARR, &state);
+                need(s, element_type(kind), &state);
+            }
+            Instr::ObjCheck { o, .. } => need(o, ARR, &state),
+            Instr::Py { d, info } => {
+                let info = &program.py[info as usize];
+                for &(r, code) in &info.args {
+                    need(r, crate::ffi_py::type_bits(code), &state);
+                }
+                if d != NO_REGISTER {
+                    write = Some((d, crate::ffi_py::type_bits(info.ret)));
+                }
+            }
             Instr::Halt | Instr::Fail { .. } => next = false,
         }
 

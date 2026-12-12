@@ -36,6 +36,13 @@ fn main() {
     let src = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("runtime/src/lib.rs");
     println!("cargo:rerun-if-changed={}", src.display());
     println!("cargo:rerun-if-changed={}", src.with_file_name("ffi.rs").display());
+    println!("cargo:rerun-if-changed={}", src.with_file_name("text.rs").display());
+    println!("cargo:rerun-if-changed={}", src.with_file_name("ffi").join("stdlib.rs").display());
+    println!("cargo:rerun-if-changed={}", src.with_file_name("array.rs").display());
+    println!("cargo:rerun-if-changed={}", src.with_file_name("object.rs").display());
+    println!("cargo:rerun-if-changed={}", src.with_file_name("pyffi.rs").display());
+    println!("cargo:rerun-if-changed={}", src.with_file_name("cffi.rs").display());
+    println!("cargo:rerun-if-changed={}", src.with_file_name("ffi").join("c_calls.rs").display());
 
     let lib = out.join("gexo_rt_full.a");
     let output = Command::new(&rustc)

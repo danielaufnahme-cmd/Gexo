@@ -33,8 +33,12 @@ use std::rc::Rc;
 
 use serde_json::Value as Json;
 
+pub mod builtins;
 pub mod errors;
 pub mod fast;
+pub mod ffi_py;
+pub mod ffi_c;
+pub mod heap;
 #[cfg(feature = "native")]
 pub mod native;
 #[cfg(test)]
@@ -42,10 +46,10 @@ mod tests;
 pub mod verify;
 
 pub use errors::{RunError, RuntimeErrorInfo, Site, StackFrame};
-use errors::{CALL_DEPTH, DIV_ZERO};
+use errors::{CALL_DEPTH, DIV_ZERO, INVALID_CHAR};
 
 const BYTECODE_FORMAT: &str = "gxb";
-pub const BYTECODE_VERSION: i64 = 5;
+pub const BYTECODE_VERSION: i64 = 7;
 const MAX_FRAMES: usize = 1000;
 /// `CALL` with this as the result register throws the result away.
 const NO_REGISTER: u16 = u16::MAX;
@@ -61,6 +65,8 @@ enum Value {
     /// `Rc<String>` (not `Rc<str>`) so `s += "x"` can grow the string in place
     /// when nothing else shares it.
     Str(Rc<String>),
+    /// An array: its handle in the heap (`heap.rs`).
+    Arr(u32),
     Null,
     /// A register that was never written to.
     Undefined,
@@ -75,6 +81,7 @@ impl Value {
             Value::Int(i) => *i != 0,
             Value::Float(f) => *f != 0.0,
             Value::Str(s) => !s.is_empty(),
+            Value::Arr(_) => true,
             Value::Null | Value::Undefined => false,
         }
     }
@@ -85,6 +92,7 @@ impl Value {
             Value::Float(_) => "float",
             Value::Bool(_) => "bool",
             Value::Str(_) => "string",
+            Value::Arr(_) => "array",
             Value::Null | Value::Undefined => "nothing",
         }
     }
@@ -97,6 +105,8 @@ impl fmt::Display for Value {
             Value::Float(x) => f.write_str(&format_float(*x)),
             Value::Bool(b) => f.write_str(if *b { "true" } else { "false" }),
             Value::Str(s) => f.write_str(s),
+            // Printed with the heap by the checked loop; never shown here.
+            Value::Arr(h) => write!(f, "<array {}>", h),
             Value::Null | Value::Undefined => f.write_str("None"),
         }
     }
@@ -157,6 +167,11 @@ enum Instr {
     /// `d = k / a`
     RDivFloatK { d: Reg, a: Reg, k: f64 },
     IntToFloat { d: Reg, s: Reg },
+    /// `d = s` as a char: fails unless `s` is a Unicode scalar value. A char
+    /// is an int (its code point) in a register.
+    IntToChar { d: Reg, s: Reg },
+    /// `d` = the one-character string of the char (code point) in `s`.
+    CharToString { d: Reg, s: Reg },
 
     Concat { d: Reg, a: Reg, b: Reg },
     /// `d = a + strings[k]`
@@ -202,6 +217,12 @@ enum Instr {
     /// The arguments are already in registers `first..first+argc`, which
     /// become the called function's first registers.
     Call { function: u32, first: Reg, d: Reg },
+    /// A standard library function the GVM provides (`builtins::BUILTINS[b]`),
+    /// with its arguments in `first ..`; `d` is NO_REGISTER for none.
+    Builtin { b: u16, first: Reg, d: Reg },
+    /// A C function (`ffi_c.rs`, `Program::c_functions[c]`), with its
+    /// arguments in `first ..`; `d` is NO_REGISTER for none.
+    CCall { c: u16, first: Reg, d: Reg },
     Return { s: Reg },
     ReturnVoid,
 
@@ -209,6 +230,36 @@ enum Instr {
     Println { s: Reg },
     PrintlnEmpty,
     Halt,
+    /// Arrays (`heap.rs`). `kind` is an element kind (`gexo_rt::ARR_*`).
+    /// `d = new kind[n]`; for `ARR_ARR` each element is a new empty array
+    /// of kind `inner`.
+    ArrNew { d: Reg, n: Reg, kind: u8, inner: u8 },
+    /// `d = [first, first + 1, ..., first + count - 1]`
+    ArrLit { d: Reg, first: Reg, count: u16, kind: u8 },
+    /// `d = a[i]`, `a` an array of `kind` (`ARR_GET_INT` etc.).
+    ArrGet { d: Reg, a: Reg, i: Reg, kind: u8 },
+    /// `a[i] = s`
+    ArrSet { a: Reg, i: Reg, s: Reg },
+    ArrLen { d: Reg, a: Reg },
+    ArrPush { a: Reg, s: Reg },
+    /// `d = a.pop()`, `a` an array of `kind`.
+    ArrPop { d: Reg, a: Reg, kind: u8 },
+    /// Objects (`heap.rs`). `class` indexes `Program::classes`; `kind` is
+    /// the field's element kind (`ARR_INT` ... `ARR_STR`, `ARR_ARR` for an
+    /// object or an array), known from the class when the file is loaded.
+    ObjNew { d: Reg, class: u32 },
+    ObjNull { d: Reg },
+    /// `d = o.field`
+    ObjGet { d: Reg, o: Reg, class: u32, field: u16, kind: u8 },
+    /// `o.field = s`
+    ObjSet { o: Reg, s: Reg, class: u32, field: u16, kind: u8 },
+    /// Fails with "null object" unless `o` is an object of `class`.
+    ObjCheck { o: Reg, class: u32 },
+    /// A Python instruction (`PY_*`): `Program::py[info]` says which, the
+    /// registers it reads and its result type; `d` gets the result
+    /// (NO_REGISTER: none).
+    Py { d: Reg, info: u32 },
+
     /// A broken instruction, or one that always fails. It only fails if the
     /// program reaches it. `m` indexes `Program::messages`.
     Fail { m: u32 },
@@ -238,9 +289,25 @@ impl Function {
     }
 }
 
+/// One class of the program: its fields in order (`"classes"` in the
+/// bytecode).
+pub struct ClassInfo {
+    pub name: Rc<str>,
+    pub fields: Vec<FieldInfo>,
+}
+
+pub struct FieldInfo {
+    pub name: Rc<str>,
+    /// `ARR_INT` ... `ARR_STR`, or `ARR_ARR` for an object or an array.
+    pub kind: u8,
+    /// The field's type is `char` (or `char[]`, ...): print as characters.
+    pub chars: bool,
+}
+
 /// A loaded program, ready to run.
 pub struct Program {
     functions: Vec<Function>,
+    classes: Rc<Vec<ClassInfo>>,
     main: usize,
     /// The first `globals` registers of `<main>` are the global variables.
     globals: usize,
@@ -251,6 +318,13 @@ pub struct Program {
     /// Site ids (used by compiled code): instruction `ip` of function `f`
     /// is `site_base[f] + ip`.
     site_base: Vec<u32>,
+    /// The Python instructions (`Instr::Py`), see ffi_py.rs.
+    pub py: Vec<ffi_py::PyInfo>,
+    /// The Python the compiler used (the bytecode's `"python"`), in the
+    /// layout the runtime reads (`gexo_rt` pyffi.rs `Config`).
+    pub python: Option<Vec<u8>>,
+    /// The C functions the program calls (`"c_functions"`).
+    pub c_functions: Vec<ffi_c::CFunc>,
 }
 
 impl Program {
@@ -287,10 +361,13 @@ fn overflow() -> String {
 /// register, jump target and call. Anything wrong becomes a `Fail`.
 struct Loader<'a> {
     function_names: &'a [String],
+    classes: &'a [ClassInfo],
     function_params: &'a [usize],
     global_names: &'a [Rc<str>],
+    c_functions: &'a [ffi_c::CFunc],
     strings: Vec<Rc<String>>,
     messages: Vec<String>,
+    py: Vec<ffi_py::PyInfo>,
 }
 
 impl Loader<'_> {
@@ -436,6 +513,8 @@ impl Loader<'_> {
             "RSUB_FLOAT_K" => float_k!(RSubFloatK),
             "RDIV_FLOAT_K" => float_k!(RDivFloatK),
             "INT_TO_FLOAT" => two!(IntToFloat),
+            "INT_TO_CHAR" => two!(IntToChar),
+            "CHAR_TO_STRING" => two!(CharToString),
 
             "CONCAT" => three!(Concat),
             "CONCAT_K" => {
@@ -511,6 +590,60 @@ impl Loader<'_> {
                 let d = if list[3].is_null() { NO_REGISTER } else { reg(3)? };
                 Instr::Call { function: function as u32, first: first as Reg, d }
             }
+            "BUILTIN" => {
+                arity(4)?;
+                let invalid = || format!("Invalid BUILTIN argument: {}", arg);
+                let name = list[0].as_str().ok_or_else(invalid)?;
+                let first = list[1].as_u64().ok_or_else(invalid)?;
+                let argc = list[2].as_u64().ok_or_else(invalid)?;
+                let Some(b) = builtins::find(name) else {
+                    return Err(format!("Unknown builtin '{}'", name));
+                };
+                let entry = &builtins::BUILTINS[b as usize];
+                if argc as usize != entry.params.len() {
+                    return Err(format!(
+                        "Builtin '{}' expected {} argument(s), got {}",
+                        name,
+                        entry.params.len(),
+                        argc
+                    ));
+                }
+                if first >= NO_REGISTER as u64 || first as usize + entry.params.len() > registers {
+                    return Err(invalid());
+                }
+                let d = if list[3].is_null() { NO_REGISTER } else { reg(3)? };
+                if d != NO_REGISTER && entry.result == builtins::Ty::Void {
+                    return Err(format!("Builtin '{}' returns nothing", name));
+                }
+                Instr::Builtin { b, first: first as Reg, d }
+            }
+            "C_CALL" => {
+                arity(4)?;
+                let invalid = || format!("Invalid C_CALL argument: {}", arg);
+                let name = list[0].as_str().ok_or_else(invalid)?;
+                let first = list[1].as_u64().ok_or_else(invalid)?;
+                let argc = list[2].as_u64().ok_or_else(invalid)?;
+                let Some(c) = ffi_c::find(self.c_functions, name) else {
+                    return Err(format!("Unknown C function '{}'", name));
+                };
+                let entry = &self.c_functions[c as usize];
+                if argc as usize != entry.params.len() {
+                    return Err(format!(
+                        "C function '{}' expected {} argument(s), got {}",
+                        name,
+                        entry.params.len(),
+                        argc
+                    ));
+                }
+                if first >= NO_REGISTER as u64 || first as usize + entry.params.len() > registers {
+                    return Err(invalid());
+                }
+                let d = if list[3].is_null() { NO_REGISTER } else { reg(3)? };
+                if d != NO_REGISTER && entry.result == gexo_rt::cffi::CType::Void {
+                    return Err(format!("C function '{}' returns nothing", name));
+                }
+                Instr::CCall { c, first: first as Reg, d }
+            }
             "RETURN" => {
                 if arg.is_null() {
                     Instr::ReturnVoid
@@ -523,9 +656,307 @@ impl Loader<'_> {
             "PRINTLN_EMPTY" => Instr::PrintlnEmpty,
             "HALT" => Instr::Halt,
             "ERROR" => return Err(arg.as_str().ok_or_else(bad)?.to_string()),
+            "ARR_NEW" | "ARR_LIT" | "ARR_GET_INT" | "ARR_GET_FLOAT" | "ARR_GET_BOOL" | "ARR_GET_STR"
+            | "ARR_GET_ARR" | "ARR_SET" | "ARR_LEN" | "ARR_PUSH" | "ARR_POP_INT" | "ARR_POP_FLOAT"
+            | "ARR_POP_BOOL" | "ARR_POP_STR" | "ARR_POP_ARR" => {
+                array_instruction(op, list, &reg, registers, self.classes).ok_or_else(bad)?
+            }
+            "OBJ_NEW" | "OBJ_NULL" | "OBJ_GET_INT" | "OBJ_GET_FLOAT" | "OBJ_GET_BOOL" | "OBJ_GET_STR"
+            | "OBJ_GET_REF" | "OBJ_SET" | "OBJ_CHECK" => object_instruction(op, list, &reg, self.classes).ok_or_else(bad)?,
+            _ if op.starts_with("PY_") => {
+                let (d, info) = py_instruction(op, list, &reg_of).ok_or_else(bad)?;
+                self.py.push(info);
+                Instr::Py { d, info: (self.py.len() - 1) as u32 }
+            }
             other => return Err(format!("Unknown instruction: {}", other)),
         })
     }
+}
+
+/// The element kind of an array of `name` (`"int"`, `"string"`, `"int[]"`,
+/// a class `"Point"`: its elements are references, like arrays').
+fn array_kind(name: &str, classes: &[ClassInfo]) -> Option<u8> {
+    use gexo_rt::*;
+    Some(match name {
+        "int" => ARR_INT,
+        "float" => ARR_FLOAT,
+        "bool" => ARR_BOOL,
+        "string" => ARR_STR,
+        // A Python value is a reference (`null` is None), like an object.
+        "py" => ARR_ARR,
+        n if n.len() > 2 && n.ends_with("[]") && array_kind(&n[..n.len() - 2], classes).is_some() => ARR_ARR,
+        n if class_index(classes, n).is_some() => ARR_ARR,
+        _ => return None,
+    })
+}
+
+fn class_index(classes: &[ClassInfo], name: &str) -> Option<u32> {
+    classes.iter().position(|c| &*c.name == name).map(|i| i as u32)
+}
+
+/// Decodes an object instruction (`None`: malformed). A field must exist
+/// and an `OBJ_GET_<kind>` must name the field's kind.
+fn object_instruction(op: &str, list: &[Json], reg: &impl Fn(usize) -> Result<Reg, String>, classes: &[ClassInfo]) -> Option<Instr> {
+    let r = |i: usize| reg(i).ok();
+    let arity = |n: usize| (list.len() == n).then_some(());
+    let class = |i: usize| class_index(classes, list.get(i)?.as_str()?);
+    let field = |c: u32, i: usize| -> Option<(u16, u8)> {
+        let f = list.get(i)?.as_u64()? as usize;
+        Some((f as u16, classes[c as usize].fields.get(f)?.kind))
+    };
+    Some(match op {
+        "OBJ_NEW" => {
+            arity(2)?;
+            Instr::ObjNew { d: r(0)?, class: class(1)? }
+        }
+        "OBJ_NULL" => {
+            arity(1)?;
+            Instr::ObjNull { d: r(0)? }
+        }
+        "OBJ_SET" => {
+            // [o, "Class", field, s]
+            arity(4)?;
+            let c = class(1)?;
+            let (field, kind) = field(c, 2)?;
+            Instr::ObjSet { o: r(0)?, s: r(3)?, class: c, field, kind }
+        }
+        "OBJ_CHECK" => {
+            arity(2)?;
+            Instr::ObjCheck { o: r(0)?, class: class(1)? }
+        }
+        _ => {
+            // OBJ_GET_<kind> [d, o, "Class", field]
+            arity(4)?;
+            let c = class(2)?;
+            let (field, kind) = field(c, 3)?;
+            let wanted = match &op[8..] {
+                "INT" => gexo_rt::ARR_INT,
+                "FLOAT" => gexo_rt::ARR_FLOAT,
+                "BOOL" => gexo_rt::ARR_BOOL,
+                "STR" => gexo_rt::ARR_STR,
+                _ => gexo_rt::ARR_ARR,
+            };
+            if wanted != kind {
+                return None;
+            }
+            Instr::ObjGet { d: r(0)?, o: r(1)?, class: c, field, kind }
+        }
+    })
+}
+
+/// Decodes a Python instruction (`None`: malformed): its result register
+/// (NO_REGISTER for `null`) and what it does. See bytecode.md, "Python".
+fn py_instruction(op: &str, list: &[Json], reg_of: &impl Fn(&Json) -> Result<Reg, String>) -> Option<(Reg, ffi_py::PyInfo)> {
+    use gexo_rt::*;
+    let r = |i: usize| reg_of(list.get(i)?).ok();
+    let text = |i: usize| list.get(i)?.as_str();
+    let ty = |v: &Json| ffi_py::type_code(v.as_str()?);
+    // A result type: a Python value or a Gexo int, float, bool or string.
+    let ret = |i: usize| -> Option<u8> {
+        let t = ty(list.get(i)?)?;
+        matches!(t, PY_T_INT | PY_T_FLOAT | PY_T_BOOL | PY_T_STR | PY_T_PY).then_some(t)
+    };
+    // `[register, "type"]`
+    let typed = |v: &Json| -> Option<(Reg, u8)> {
+        let pair = v.as_array().filter(|p| p.len() == 2)?;
+        Some((reg_of(&pair[0]).ok()?, ty(&pair[1])?))
+    };
+    let typed_list = |i: usize| -> Option<Vec<(Reg, u8)>> { list.get(i)?.as_array()?.iter().map(typed).collect() };
+    let arity = |n: usize| (list.len() == n).then_some(());
+    let d = match list.first()? {
+        Json::Null => NO_REGISTER,
+        v => reg_of(v).ok()?,
+    };
+    let (code, args, ret, name): (u8, Vec<(Reg, u8)>, u8, &str) = match op {
+        "PY_IMPORT" => {
+            arity(2)?;
+            (PY_IMPORT, Vec::new(), PY_T_PY, text(1)?)
+        }
+        "PY_GETATTR" => {
+            arity(4)?;
+            (PY_GETATTR, vec![(r(1)?, PY_T_PY)], ret(3)?, text(2)?)
+        }
+        "PY_CALL" => {
+            arity(4)?;
+            let mut args = vec![(r(1)?, PY_T_PY)];
+            args.extend(typed_list(2)?);
+            (PY_CALL, args, ret(3)?, "")
+        }
+        "PY_CALL_METHOD" => {
+            arity(5)?;
+            let mut args = vec![(r(1)?, PY_T_PY)];
+            args.extend(typed_list(3)?);
+            (PY_CALL_METHOD, args, ret(4)?, text(2)?)
+        }
+        "PY_GETITEM" => {
+            arity(4)?;
+            (PY_GETITEM, vec![(r(1)?, PY_T_PY), typed(list.get(2)?)?], ret(3)?, "")
+        }
+        "PY_FROM" => {
+            arity(2)?;
+            (PY_FROM, vec![typed(&list[1])?], PY_T_PY, "")
+        }
+        "PY_TO" => {
+            arity(3)?;
+            (PY_TO, vec![(r(1)?, PY_T_PY)], ret(2)?, "")
+        }
+        "PY_LIST" => {
+            arity(2)?;
+            (PY_LIST, vec![(r(1)?, PY_T_PY)], PY_T_PY, "")
+        }
+        "PY_LEN" => {
+            arity(2)?;
+            (PY_LEN, vec![(r(1)?, PY_T_PY)], PY_T_INT, "")
+        }
+        "PY_EQ" => {
+            arity(3)?;
+            (PY_EQ, vec![(r(1)?, PY_T_PY), (r(2)?, PY_T_PY)], PY_T_BOOL, "")
+        }
+        _ => return None,
+    };
+    if args.len() > 255 || ((code == PY_IMPORT || code == PY_GETATTR || code == PY_CALL_METHOD) && name.is_empty()) {
+        return None;
+    }
+    let mut name = name.as_bytes().to_vec();
+    if name.contains(&0) {
+        return None;
+    }
+    if !name.is_empty() {
+        name.push(0);
+    }
+    Some((d, ffi_py::PyInfo { op: code, args, ret, name, cache: std::cell::Cell::new(0) }))
+}
+
+/// Reads the bytecode's `"python"`: `{"lib": ..., "home": ..., "executable":
+/// ..., "version": "3.13", "path": [...], "site": [...]}`, into the layout
+/// the runtime reads (NUL-terminated strings, see pyffi.rs `Config`).
+fn load_python(data: &Json) -> Result<Option<Vec<u8>>, String> {
+    let Some(python) = data.get("python") else {
+        return Ok(None);
+    };
+    let bad = || "Invalid python section".to_string();
+    let mut blob = Vec::new();
+    let mut put = |text: &str| -> Result<(), String> {
+        if text.contains('\0') {
+            return Err(bad());
+        }
+        blob.extend_from_slice(text.as_bytes());
+        blob.push(0);
+        Ok(())
+    };
+    for key in ["lib", "home", "executable", "version"] {
+        put(python.get(key).and_then(Json::as_str).unwrap_or(""))?;
+    }
+    for key in ["path", "site"] {
+        for entry in python.get(key).and_then(Json::as_array).map_or(&[][..], |a| a.as_slice()) {
+            let text = entry.as_str().ok_or_else(bad)?;
+            if !text.is_empty() {
+                put(text)?;
+            }
+        }
+        put("")?;
+    }
+    Ok(Some(blob))
+}
+
+/// Reads the `"classes"` table: `{"Point": {"fields": [["x", "int"], ...]}}`.
+/// A field's type is a Gexo type: `int`, `char`, `float`, `bool`, `string`,
+/// a class, or an array of any of these.
+fn load_classes(data: &Json) -> Result<Vec<ClassInfo>, String> {
+    let bad = || "Invalid class table".to_string();
+    let Some(table) = data.get("classes") else {
+        return Ok(Vec::new());
+    };
+    let table = table.as_object().ok_or_else(bad)?;
+    let mut classes: Vec<ClassInfo> =
+        table.keys().map(|name| ClassInfo { name: Rc::from(name.as_str()), fields: Vec::new() }).collect();
+    for (i, body) in table.values().enumerate() {
+        let mut fields = Vec::new();
+        for field in body.get("fields").and_then(Json::as_array).ok_or_else(bad)? {
+            let pair = field.as_array().filter(|p| p.len() == 2).ok_or_else(bad)?;
+            let name = pair[0].as_str().ok_or_else(bad)?;
+            let ty = pair[1].as_str().ok_or_else(bad)?;
+            let base = ty.trim_end_matches("[]");
+            let chars = base == "char";
+            let base_kind = if chars { Some(gexo_rt::ARR_INT) } else { array_kind(base, &classes) };
+            let Some(base_kind) = base_kind else {
+                return Err(format!("Unknown type '{}' of the field '{}' of class '{}'", ty, name, classes[i].name));
+            };
+            let kind = if base.len() < ty.len() || class_index(&classes, base).is_some() { gexo_rt::ARR_ARR } else { base_kind };
+            fields.push(FieldInfo { name: Rc::from(name), kind, chars });
+        }
+        classes[i].fields = fields;
+    }
+    Ok(classes)
+}
+
+/// Decodes an array instruction (`None`: malformed).
+fn array_instruction(
+    op: &str,
+    list: &[Json],
+    reg: &impl Fn(usize) -> Result<Reg, String>,
+    registers: usize,
+    classes: &[ClassInfo],
+) -> Option<Instr> {
+    let r = |i: usize| reg(i).ok();
+    let arity = |n: usize| (list.len() == n).then_some(());
+    let get_kind = |suffix: &str| -> u8 {
+        use gexo_rt::*;
+        match suffix {
+            "INT" => ARR_INT,
+            "FLOAT" => ARR_FLOAT,
+            "BOOL" => ARR_BOOL,
+            "STR" => ARR_STR,
+            _ => ARR_ARR,
+        }
+    };
+    Some(match op {
+        "ARR_NEW" => {
+            // [d, "type", n]
+            arity(3)?;
+            let name = list[1].as_str()?;
+            let kind = array_kind(name, classes)?;
+            let inner = if !name.ends_with("[]") && kind == gexo_rt::ARR_ARR {
+                gexo_rt::ARR_NULL // objects: every element starts as null
+            } else if kind == gexo_rt::ARR_ARR {
+                array_kind(&name[..name.len() - 2], classes)?
+            } else {
+                0
+            };
+            Instr::ArrNew { d: r(0)?, n: r(2)?, kind, inner }
+        }
+        "ARR_LIT" => {
+            // [d, "type", first, count]
+            arity(4)?;
+            let kind = array_kind(list[1].as_str()?, classes)?;
+            let first = list[2].as_u64()?;
+            let count = list[3].as_u64()?;
+            if first + count > registers as u64 || count >= NO_REGISTER as u64 {
+                return None;
+            }
+            Instr::ArrLit { d: r(0)?, first: first as Reg, count: count as u16, kind }
+        }
+        "ARR_SET" => {
+            arity(3)?;
+            Instr::ArrSet { a: r(0)?, i: r(1)?, s: r(2)? }
+        }
+        "ARR_LEN" => {
+            arity(2)?;
+            Instr::ArrLen { d: r(0)?, a: r(1)? }
+        }
+        "ARR_PUSH" => {
+            arity(2)?;
+            Instr::ArrPush { a: r(0)?, s: r(1)? }
+        }
+        _ if op.starts_with("ARR_GET_") => {
+            arity(3)?;
+            Instr::ArrGet { d: r(0)?, a: r(1)?, i: r(2)?, kind: get_kind(&op[8..]) }
+        }
+        _ => {
+            arity(2)?;
+            Instr::ArrPop { d: r(0)?, a: r(1)?, kind: get_kind(&op[8..]) }
+        }
+    })
 }
 
 /// Reads a function's line table: `[[pc, line, column, length, extra?], ...]`.
@@ -548,10 +979,18 @@ fn line_table(body: &Json, length: usize) -> Result<Vec<(u32, Site)>, String> {
             }
             if let Some(inlined) = extra.get("inlined") {
                 for call in inlined.as_array().ok_or_else(bad)? {
-                    let c = call.as_array().filter(|c| c.len() == 4).ok_or_else(bad)?;
+                    let c = call.as_array().filter(|c| c.len() == 4 || c.len() == 5).ok_or_else(bad)?;
                     let name = c[0].as_str().ok_or_else(bad)?.to_string();
-                    site.inlined.push((name, num(c.get(1))?, num(c.get(2))?, num(c.get(3))?));
+                    let file = match c.get(4) {
+                        Some(f) => Some(f.as_str().ok_or_else(bad)?.to_string()),
+                        None => None,
+                    };
+                    site.inlined.push((name, num(c.get(1))?, num(c.get(2))?, num(c.get(3))?, file));
                 }
+            }
+            // Code from an imported module's file names it.
+            if let Some(file) = extra.get("file") {
+                site.file = Some(file.as_str().ok_or_else(bad)?.to_string());
             }
         }
         // An entry past the end describes nothing (a hand-edited file).
@@ -611,13 +1050,18 @@ pub fn load(text: &str, file: &str) -> Result<Program, String> {
         return Err(invalid());
     }
     let global_names: Vec<Rc<str>> = register_names[main][..globals].to_vec();
+    let classes = Rc::new(load_classes(&data)?);
+    let c_functions = ffi_c::load_table(&data)?;
 
     let mut loader = Loader {
         function_names: &names,
+        classes: &classes[..],
         function_params: &params,
         global_names: &global_names,
+        c_functions: &c_functions,
         strings: Vec::new(),
         messages: Vec::new(),
+        py: Vec::new(),
     };
     let mut program_functions = Vec::with_capacity(names.len());
     let mut site_base = Vec::with_capacity(names.len());
@@ -642,15 +1086,20 @@ pub fn load(text: &str, file: &str) -> Result<Program, String> {
         });
     }
     let source = data.get("source").and_then(Json::as_str).map(str::to_string);
+    let python = load_python(&data)?;
 
     Ok(Program {
         main,
         functions: program_functions,
+        classes: classes.clone(),
         globals,
         strings: loader.strings,
         messages: loader.messages,
         source,
         site_base,
+        py: loader.py,
+        python,
+        c_functions,
     })
 }
 
@@ -701,6 +1150,12 @@ fn append(s: &mut Rc<String>, t: &str) {
     }
 }
 
+/// The char with code point `x`, if there is one (a Unicode scalar value:
+/// 0 to 0x10FFFF, without the surrogates 0xD800 to 0xDFFF).
+fn to_char(x: i64) -> Option<char> {
+    u32::try_from(x).ok().and_then(char::from_u32)
+}
+
 fn float_mod(x: f64, y: f64) -> f64 {
     // Float % takes the sign of the right side, like Python.
     let mut r = x % y;
@@ -723,6 +1178,8 @@ fn equal(a: &Value, b: &Value) -> bool {
         (Value::Int(x), Value::Int(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Bool(x), Value::Bool(y)) => x == y,
+        // Arrays are equal only if they are the same array.
+        (Value::Arr(x), Value::Arr(y)) => x == y,
         (Value::Null, Value::Null) => true,
         _ => match (number(a), number(b)) {
             (Some(x), Some(y)) => x == y,
@@ -745,7 +1202,7 @@ fn checked_error(message: String, function: usize, ip: usize, frames: &[Frame]) 
 /// that `verify` could not prove well typed (only hand-written .gxb files);
 /// the others run with `fast::execute`.
 #[inline(never)]
-fn execute_checked(program: &Program, out: &mut dyn Write) -> Result<(), RunError> {
+fn execute_checked(program: &Program, out: &mut dyn Write, heap: &mut heap::Heap) -> Result<(), RunError> {
     let main = &program.functions[program.main];
     // All registers of all running functions, one window per call.
     // `<main>` starts at 0, so the globals are registers 0, 1, 2, ...
@@ -841,6 +1298,41 @@ fn execute_checked(program: &Program, out: &mut dyn Write) -> Result<(), RunErro
             // A closed output (e.g. `| head`) just stops the program quietly.
             if write!(out, $($t)*).is_err() {
                 return Ok(());
+            }
+        };
+    }
+
+    // An array handle in a register (or a type error).
+    macro_rules! arr {
+        ($op:expr, $i:expr) => {
+            match *reg!($i) {
+                Value::Arr(h) => h as u64,
+                ref v => {
+                    fail!(type_error(program, function, $op, &[($i, v)]));
+                }
+            }
+        };
+    }
+    macro_rules! heap_try {
+        ($e:expr) => {
+            match $e {
+                Ok(v) => v,
+                Err(message) => fail!(message),
+            }
+        };
+    }
+    // Before an allocation: collects if it is time. The roots are every
+    // register of every running function (`base + registers` is the top).
+    macro_rules! maybe_collect {
+        () => {
+            if heap.wants_collection() {
+                let top = base + program.functions[function].registers;
+                // SAFETY: `top <= registers.len()` (see `Instr::Call`); only read.
+                let live = unsafe { std::slice::from_raw_parts(bottom as *const Value, top) };
+                heap.collect(live.iter().filter_map(|v| match v {
+                    Value::Arr(h) => Some(*h as u64),
+                    _ => None,
+                }));
             }
         };
     }
@@ -992,6 +1484,20 @@ fn execute_checked(program: &Program, out: &mut dyn Write) -> Result<(), RunErro
             Instr::IntToFloat { d, s } => {
                 let x = int!("INT_TO_FLOAT", s);
                 set!(d, Value::Float(x as f64));
+            }
+            Instr::IntToChar { d, s } => {
+                let x = int!("INT_TO_CHAR", s);
+                if to_char(x).is_none() {
+                    fail!(INVALID_CHAR);
+                }
+                set!(d, Value::Int(x));
+            }
+            Instr::CharToString { d, s } => {
+                let x = int!("CHAR_TO_STRING", s);
+                let Some(c) = to_char(x) else {
+                    fail!(INVALID_CHAR);
+                };
+                set!(d, Value::Str(Rc::new(c.to_string())));
             }
 
             Instr::Concat { d, a, b } => {
@@ -1282,8 +1788,229 @@ fn execute_checked(program: &Program, out: &mut dyn Write) -> Result<(), RunErro
                 }
             }
 
-            Instr::Print { s } => write_out!("{}", reg!(s)),
-            Instr::Println { s } => write_out!("{}\n", reg!(s)),
+            Instr::Builtin { b, first, d } => {
+                let entry = &builtins::BUILTINS[b as usize];
+                let mut args: Vec<builtins::Arg> = Vec::with_capacity(entry.params.len());
+                for (i, ty) in entry.params.iter().enumerate() {
+                    let register = first + i as Reg;
+                    let value = reg!(register);
+                    args.push(match (ty, value) {
+                        (builtins::Ty::Int, Value::Int(x)) => builtins::Arg::Int(*x),
+                        (builtins::Ty::Float, Value::Float(x)) => builtins::Arg::Float(*x),
+                        (builtins::Ty::Bool, Value::Bool(x)) => builtins::Arg::Bool(*x),
+                        (builtins::Ty::Str, Value::Str(x)) => builtins::Arg::Str(x.as_str()),
+                        _ => fail!(type_error(program, function, entry.name, &[(register, value)])),
+                    });
+                }
+                let result = builtins::call(b, &args, out);
+                drop(args);
+                match result {
+                    Err(message) => fail!(message),
+                    Ok(value) if d != NO_REGISTER => set!(
+                        d,
+                        match value {
+                            builtins::Ret::Int(x) => Value::Int(x),
+                            builtins::Ret::Float(x) => Value::Float(x),
+                            builtins::Ret::Bool(x) => Value::Bool(x),
+                            builtins::Ret::Str(x) => Value::Str(Rc::new(x)),
+                            builtins::Ret::Void => Value::Null,
+                        }
+                    ),
+                    Ok(_) => {}
+                }
+            }
+            Instr::CCall { c, first, d } => {
+                let entry = &program.c_functions[c as usize];
+                let mut args: Vec<builtins::Arg> = Vec::with_capacity(entry.params.len());
+                for (i, &ty) in entry.params.iter().enumerate() {
+                    let register = first + i as Reg;
+                    let value = reg!(register);
+                    args.push(match (ffi_c::gexo_type(ty), value) {
+                        (builtins::Ty::Int, Value::Int(x)) => builtins::Arg::Int(*x),
+                        (builtins::Ty::Float, Value::Float(x)) => builtins::Arg::Float(*x),
+                        (builtins::Ty::Bool, Value::Bool(x)) => builtins::Arg::Bool(*x),
+                        (builtins::Ty::Str, Value::Str(x)) => builtins::Arg::Str(x.as_str()),
+                        _ => fail!(type_error(program, function, &entry.name, &[(register, value)])),
+                    });
+                }
+                let result = ffi_c::call(entry, &args);
+                drop(args);
+                match result {
+                    Err(message) => fail!(message),
+                    Ok(value) if d != NO_REGISTER => set!(
+                        d,
+                        match value {
+                            builtins::Ret::Int(x) => Value::Int(x),
+                            builtins::Ret::Float(x) => Value::Float(x),
+                            builtins::Ret::Bool(x) => Value::Bool(x),
+                            builtins::Ret::Str(x) => Value::Str(Rc::new(x)),
+                            builtins::Ret::Void => Value::Null,
+                        }
+                    ),
+                    Ok(_) => {}
+                }
+            }
+            Instr::Print { s } | Instr::Println { s } => {
+                let end = if matches!(instr, Instr::Println { .. }) { "\n" } else { "" };
+                if let Value::Arr(h) = *reg!(s) {
+                    let mut text = String::new();
+                    heap_try!(heap.format(h as u64, &mut text));
+                    write_out!("{}{}", text, end);
+                } else {
+                    write_out!("{}{}", reg!(s), end);
+                }
+            }
+
+            Instr::ArrNew { d, n, kind, inner } => {
+                let n = int!("ARR_NEW", n);
+                maybe_collect!();
+                let h = heap_try!(heap.new_array(kind, inner, n));
+                set!(d, Value::Arr(h as u32));
+            }
+            Instr::ArrLit { d, first, count, kind } => {
+                use gexo_rt::*;
+                let mut words = Vec::new();
+                let mut strs = Vec::new();
+                for i in first..first + count {
+                    match (kind, reg!(i)) {
+                        (ARR_INT, Value::Int(x)) => words.push(*x as u64),
+                        (ARR_FLOAT, Value::Float(x)) => words.push(x.to_bits()),
+                        (ARR_BOOL, Value::Bool(x)) => words.push(*x as u64),
+                        (ARR_ARR, Value::Arr(h)) => words.push(*h as u64),
+                        (ARR_STR, Value::Str(x)) => strs.push(x.clone()),
+                        (_, v) => fail!(type_error(program, function, "ARR_LIT", &[(i, v)])),
+                    }
+                }
+                maybe_collect!();
+                let elems = if kind == ARR_STR { heap::Elems::Strs(strs) } else { heap::Elems::Words(words) };
+                let h = heap.alloc(heap::Array { kind, elems });
+                set!(d, Value::Arr(h as u32));
+            }
+            Instr::ArrGet { d, a, i, kind } => {
+                let op = gexo_rt::array_op_name(gexo_rt::array_get_op(kind));
+                let h = arr!(op, a);
+                let i = int!(op, i);
+                let v = match kind {
+                    gexo_rt::ARR_STR => Value::Str(heap_try!(heap.get_str(h, i, op)).clone()),
+                    _ => {
+                        let w = heap_try!(heap.get_word(h, i, kind, op));
+                        word_value(kind, w)
+                    }
+                };
+                set!(d, v);
+            }
+            Instr::ArrSet { a, i, s } => {
+                let h = arr!("ARR_SET", a);
+                let i = int!("ARR_SET", i);
+                match reg!(s) {
+                    Value::Str(x) => {
+                        let x = x.clone();
+                        heap_try!(heap.set_str(h, i, x))
+                    }
+                    v => match value_word(v) {
+                        Some((kind, w)) => heap_try!(heap.set_word(h, i, kind, w)),
+                        None => fail!(type_error(program, function, "ARR_SET", &[(s, v)])),
+                    },
+                }
+            }
+            Instr::ArrLen { d, a } => {
+                let h = arr!("ARR_LEN", a);
+                let n = heap_try!(heap.len(h));
+                set!(d, Value::Int(n as i64));
+            }
+            Instr::ArrPush { a, s } => {
+                let h = arr!("ARR_PUSH", a);
+                maybe_collect!();
+                match reg!(s) {
+                    Value::Str(x) => {
+                        let x = x.clone();
+                        heap_try!(heap.push_str(h, x))
+                    }
+                    v => match value_word(v) {
+                        Some((kind, w)) => heap_try!(heap.push_word(h, kind, w)),
+                        None => fail!(type_error(program, function, "ARR_PUSH", &[(s, v)])),
+                    },
+                }
+            }
+            Instr::ArrPop { d, a, kind } => {
+                let op = gexo_rt::array_op_name(7 + gexo_rt::array_get_op(kind));
+                let h = arr!(op, a);
+                let v = match kind {
+                    gexo_rt::ARR_STR => Value::Str(heap_try!(heap.pop_str(h, op))),
+                    _ => {
+                        let w = heap_try!(heap.pop_word(h, kind, op));
+                        word_value(kind, w)
+                    }
+                };
+                set!(d, v);
+            }
+            Instr::ObjNew { d, class } => {
+                maybe_collect!();
+                let h = heap.new_object(class);
+                set!(d, Value::Arr(h as u32));
+            }
+            Instr::ObjNull { d } => set!(d, Value::Arr(heap::NULL as u32)),
+            Instr::ObjGet { d, o, class, field, kind } => {
+                let op = gexo_rt::array_get_op(kind);
+                let h = arr!(gexo_rt::object_op_name(op), o);
+                let v = match heap_try!(heap.field(h, class, field, op)) {
+                    heap::Field::S(x) => Value::Str(x.clone()),
+                    heap::Field::R(x) => Value::Arr(*x as u32),
+                    heap::Field::W(x) => word_value(kind, *x),
+                };
+                set!(d, v);
+            }
+            Instr::ObjSet { o, s, class, field, kind } => {
+                let h = arr!("OBJ_SET", o);
+                let v = match (kind, reg!(s)) {
+                    (gexo_rt::ARR_STR, Value::Str(x)) => heap::Field::S(x.clone()),
+                    (gexo_rt::ARR_ARR, Value::Arr(x)) => heap::Field::R(*x as u64),
+                    (_, v) => match value_word(v) {
+                        Some((k, w)) if k == kind => heap::Field::W(w),
+                        _ => fail!(type_error(program, function, "OBJ_SET", &[(s, v)])),
+                    },
+                };
+                heap_try!(heap.set_field(h, class, field, v));
+            }
+            Instr::ObjCheck { o, class } => {
+                let h = arr!("OBJ_CHECK", o);
+                heap_try!(heap.check_object(h, class));
+            }
+            Instr::Py { d, info } => {
+                let info = &program.py[info as usize];
+                let mut args: Vec<ffi_py::Arg> = Vec::with_capacity(info.args.len());
+                for &(register, code) in &info.args {
+                    let value = reg!(register);
+                    args.push(match (verify_bits(code), value) {
+                        (verify::INT, Value::Int(x)) => ffi_py::Arg::Word(*x as u64),
+                        (verify::FLOAT, Value::Float(x)) => ffi_py::Arg::Word(x.to_bits()),
+                        (verify::BOOL, Value::Bool(x)) => ffi_py::Arg::Word(*x as u64),
+                        (verify::STR, Value::Str(x)) => ffi_py::Arg::Str(x.as_str()),
+                        (verify::ARR, Value::Arr(h)) => ffi_py::Arg::Word(*h as u64),
+                        _ => fail!(type_error(program, function, "PY", &[(register, value)])),
+                    });
+                }
+                let result = ffi_py::exec(program, info, &args, heap, out);
+                drop(args);
+                let result = heap_try!(result);
+                if d == NO_REGISTER {
+                    continue; // a thrown-away result (a Python value is freed here)
+                }
+                let v = match result {
+                    ffi_py::Ret::Word(w) => match info.ret {
+                        gexo_rt::PY_T_INT => Value::Int(w as i64),
+                        gexo_rt::PY_T_FLOAT => Value::Float(f64::from_bits(w)),
+                        gexo_rt::PY_T_BOOL => Value::Bool(w != 0),
+                        _ => Value::Arr(w as u32),
+                    },
+                    ffi_py::Ret::Str(x) => Value::Str(Rc::new(x)),
+                    ffi_py::Ret::Obj(o) => {
+                        maybe_collect!();
+                        Value::Arr(heap.alloc_py(o) as u32)
+                    }
+                };
+                set!(d, v);
+            }
             Instr::PrintlnEmpty => write_out!("\n"),
             Instr::Halt => return Ok(()),
             Instr::Fail { m } => fail!(program.messages[m as usize].clone()),
@@ -1292,20 +2019,53 @@ fn execute_checked(program: &Program, out: &mut dyn Write) -> Result<(), RunErro
     Err(checked_error(message, function, ip, &frames))
 }
 
+/// The `verify` type of a Python argument of type `code`.
+fn verify_bits(code: u8) -> u8 {
+    ffi_py::type_bits(code)
+}
+
+/// A value read from a word slot of an array of `kind`.
+fn word_value(kind: u8, w: u64) -> Value {
+    match kind {
+        gexo_rt::ARR_INT => Value::Int(w as i64),
+        gexo_rt::ARR_FLOAT => Value::Float(f64::from_bits(w)),
+        gexo_rt::ARR_BOOL => Value::Bool(w != 0),
+        _ => Value::Arr(w as u32),
+    }
+}
+
+/// The array kind and word of a value stored into an array (not strings).
+fn value_word(v: &Value) -> Option<(u8, u64)> {
+    Some(match v {
+        Value::Int(x) => (gexo_rt::ARR_INT, *x as u64),
+        Value::Float(x) => (gexo_rt::ARR_FLOAT, x.to_bits()),
+        Value::Bool(x) => (gexo_rt::ARR_BOOL, *x as u64),
+        Value::Arr(h) => (gexo_rt::ARR_ARR, *h as u64),
+        _ => return None,
+    })
+}
+
 /// Runs a loaded program: with the fast loop if `verify` proves it well
 /// typed, else with the checked loop. `mode` (the `GVM_MODE` environment
 /// variable) is for tests: `checked` always uses the checked loop, `fast`
 /// refuses a program that cannot use the fast one.
 pub fn run(program: &Program, mode: &str, out: &mut dyn Write) -> Result<(), RunError> {
+    builtins::reset();
     let fast = match mode {
         "checked" => None,
         _ => verify::analyze(program).and_then(|analysis| fast::lower(program, &analysis)),
     };
-    match fast {
-        Some(fast) => fast::execute(&fast, program, out),
+    // Declared before the heap, so the heap (and its Python values) goes
+    // first and the GIL is given back after.
+    let _python = ffi_py::Session;
+    let mut heap = heap::Heap::for_program(program);
+    let result = match fast {
+        Some(fast) => fast::execute(&fast, program, out, &mut heap),
         None if mode == "fast" => Err(RunError::from("GVM_MODE=fast, but the program is not proven well typed".to_string())),
-        None => execute_checked(program, out),
-    }
+        None => execute_checked(program, out, &mut heap),
+    };
+    heap::set_last_stats(heap.stats);
+    result
 }
 
 

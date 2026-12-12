@@ -15,6 +15,7 @@ use crate::{Instr, Program};
 pub const DIV_ZERO: &str = "division by zero";
 pub const OVERFLOW: &str = "integer overflow";
 pub const CALL_DEPTH: &str = "maximum call depth exceeded";
+pub const INVALID_CHAR: &str = "invalid character code";
 
 /// At most this many "called from" lines (after folding repeats).
 pub const MAX_STACK: usize = 10;
@@ -30,8 +31,12 @@ pub struct Site {
     /// if it is not a plain variable).
     pub zero: Option<(u32, u32, u32, String)>,
     /// The calls this code was inlined through by the optimizer, innermost
-    /// first: (calling function, line, column, length of the call).
-    pub inlined: Vec<(String, u32, u32, u32)>,
+    /// first: (calling function, line, column, length of the call, the
+    /// imported module's file the call is in, if not the main file).
+    pub inlined: Vec<(String, u32, u32, u32, Option<String>)>,
+    /// The imported module's file this code comes from (`None`: the main
+    /// file, the bytecode's `"source"`).
+    pub file: Option<String>,
 }
 
 /// An error while running, as an engine reports it.
@@ -61,6 +66,8 @@ impl fmt::Display for RunError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct StackFrame {
     pub function: String,
+    /// The file the call is in, if not the one the error is in.
+    pub file: Option<String>,
     pub line: u32,
     pub col: u32,
     pub len: u32,
@@ -136,9 +143,13 @@ impl RuntimeErrorInfo {
             .stack
             .iter()
             .map(|f| {
-                serde_json::json!({
+                let mut frame = serde_json::json!({
                     "function": f.function, "line": f.line, "col": f.col, "len": f.len, "repeat": f.repeat,
-                })
+                });
+                if let Some(file) = &f.file {
+                    frame["file"] = serde_json::json!(file);
+                }
+                frame
             })
             .collect();
         serde_json::json!({
@@ -180,6 +191,11 @@ pub fn describe(program: &Program, error: &RunError) -> RuntimeErrorInfo {
     };
     let instr = f.code.get(ip as usize).copied();
     (info.line, info.col, info.len) = (Some(site.line), Some(site.col), Some(site.len));
+    // Code from an imported module: the error is in that module's file.
+    let main_file = program.source.clone();
+    if site.file.is_some() {
+        info.file = site.file.clone();
+    }
 
     match error.message.as_str() {
         DIV_ZERO => {
@@ -210,6 +226,12 @@ pub fn describe(program: &Program, error: &RunError) -> RuntimeErrorInfo {
             });
             info.help = Some("an int holds up to 9223372036854775807; use a float for bigger numbers".into());
         }
+        INVALID_CHAR => {
+            info.label = Some("this is not the code of a character".into());
+            info.help = Some(
+                "`char(n)` needs a Unicode code point: 0 to 1114111, but not 55296 to 57343".into(),
+            );
+        }
         CALL_DEPTH => {
             info.label = Some("this call is one too many".into());
             if let Some(Instr::Call { function: callee, .. }) = instr {
@@ -217,25 +239,72 @@ pub fn describe(program: &Program, error: &RunError) -> RuntimeErrorInfo {
                 info.help = Some(format!("a function keeps calling itself; check the stop condition of `{name}`"));
             }
         }
+        message if message.starts_with("index ") && message.contains(" is out of bounds for length ") => {
+            let len: i64 = message.rsplit(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            info.label = Some("this index is out of bounds".into());
+            info.help = Some(match len {
+                0 => "the array is empty; check `len(...) > 0` before reading or writing an element".into(),
+                1 => "the array has 1 element: the only valid index is 0".into(),
+                _ => format!("the array has {len} elements: valid indexes are 0 to {}", len - 1),
+            });
+        }
+        crate::heap::POP_EMPTY => {
+            info.label = Some("this array is empty".into());
+            info.help = Some("check that `len(...) > 0` before calling `pop()`".into());
+        }
+        message if message.starts_with("negative array size") => {
+            info.label = Some("this size is negative".into());
+            info.help = Some("the size in `new T[size]` must be 0 or more".into());
+        }
+        message if message.starts_with("array size ") => {
+            info.label = Some("this array is too big".into());
+        }
+        gexo_rt::NULL_OBJECT => {
+            info.label = Some("this object is null".into());
+            info.help = Some("set it to an object first (`new ...`), or check `!= null` before using it".into());
+        }
+        // Python imports (ffi_py.rs, runtime pyffi.rs).
+        message if message.starts_with("Python error: ") => {
+            info.label = Some("Python raised an exception here".into());
+        }
+        message if message.starts_with("Python is not available") => {
+            info.label = Some("Python is needed here".into());
+            info.help = Some(
+                "Gexo loads the Python that built the program; set GEXO_PYTHON_LIB to the path of a libpython to use another one".into(),
+            );
+        }
+        message if message.starts_with("Python imports are not available") => {
+            info.label = Some("a Python module is used here".into());
+        }
+        message if crate::ffi_c::error_help(message).is_some() => {
+            let (label, help) = crate::ffi_c::error_help(message).unwrap();
+            info.label = Some(label.into());
+            info.help = help;
+        }
         _ => {}
     }
 
     // The calls below: first the ones the optimizer inlined, then the real
     // frames (each with the calls inlined around its call site).
-    let mut calls: Vec<(String, u32, u32, u32)> = site.inlined.clone();
+    let mut calls: Vec<(String, u32, u32, u32, Option<String>)> = site.inlined.clone();
     for &(caller, call_ip) in &error.frames[1..] {
         let Some(g) = program.functions.get(caller as usize) else { continue };
         let Some(call) = g.site(call_ip as usize) else { continue };
-        calls.push((shown_name(&g.name), call.line, call.col, call.len));
+        calls.push((shown_name(&g.name), call.line, call.col, call.len, call.file.clone()));
         calls.extend(call.inlined.iter().cloned());
     }
-    for (name, line, col, len) in calls {
+    for (name, line, col, len, file) in calls {
         let name = shown_name(&name);
+        // Each call's file: named when it is not the file of the error.
+        let file = file.or_else(|| main_file.clone());
+        let file = if file == info.file { None } else { file };
         let full = info.stack.len() == MAX_STACK;
         match info.stack.last_mut() {
-            Some(last) if last.function == name && (last.line, last.col) == (line, col) => last.repeat += 1,
+            Some(last) if last.function == name && (last.line, last.col) == (line, col) && last.file == file => {
+                last.repeat += 1
+            }
             _ if full => info.more += 1,
-            _ => info.stack.push(StackFrame { function: name, line, col, len, repeat: 1 }),
+            _ => info.stack.push(StackFrame { function: name, file, line, col, len, repeat: 1 }),
         }
     }
     info

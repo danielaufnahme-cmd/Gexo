@@ -34,6 +34,10 @@ use core::fmt::Write as _;
 // all the GVM's interpreters need, e.g. in a WebAssembly build.
 #[cfg(feature = "ffi")]
 mod ffi;
+// The standard library's string work, shared by every engine (no libc).
+pub mod text;
+// C functions (`import c.sqlite3;`): C types, library loading, messages.
+pub mod cffi;
 #[cfg(feature = "ffi")]
 pub use ffi::*;
 
@@ -258,6 +262,7 @@ pub const IMMORTAL: i64 = -1;
 pub const ERR_OVERFLOW: i32 = 1;
 pub const ERR_DIV_ZERO: i32 = 2;
 pub const ERR_CALL_DEPTH: i32 = 3;
+pub const ERR_INVALID_CHAR: i32 = 4;
 
 /// The site argument of a call-depth error raised on entry to a function:
 /// the error is at the call in the caller (`gx_call_sites[depth - 1]`).
@@ -273,6 +278,119 @@ pub fn error_message(code: i32) -> &'static [u8] {
         ERR_OVERFLOW => b"integer overflow",
         ERR_DIV_ZERO => b"division by zero",
         ERR_CALL_DEPTH => b"maximum call depth exceeded",
+        ERR_INVALID_CHAR => b"invalid character code",
         _ => b"unknown error",
     }
+}
+
+// --------------------------------------------------------------- arrays
+
+/// The element kind of an array: what its slots hold. Used by compiled code
+/// (`GxArr::kind`, see array.rs) and by the GVM's heap (`gvm/src/heap.rs`).
+pub const ARR_INT: u8 = 1;
+pub const ARR_FLOAT: u8 = 2;
+pub const ARR_BOOL: u8 = 3;
+pub const ARR_STR: u8 = 4;
+/// Arrays of arrays (`int[][]`): the slots hold arrays, whose own kind is
+/// checked when an element is read.
+pub const ARR_ARR: u8 = 5;
+
+/// An object of a class (`GxArr::kind` of an object, see object.rs): its
+/// slots are its fields, the class says what each one holds.
+pub const ARR_OBJ: u8 = 6;
+/// The kind of `null`, the one "no object" value (`gx_null_obj`): an empty
+/// heap value that every array and object operation refuses.
+pub const ARR_NULL: u8 = 7;
+
+// ------------------------------------------------------- Python values
+
+/// A Python object (`py`, see pyffi.rs): a `GxArr` whose `data[0]` is the
+/// `PyObject*` (one reference); `len` is 0, so the collector never looks
+/// inside, and freeing it gives the reference back to Python.
+pub const ARR_PY: u8 = 12;
+
+/// The Python instructions (`PY_*`, docs/language/bytecode.md), as the
+/// engines and the runtime number them.
+pub const PY_IMPORT: u8 = 1;
+pub const PY_GETATTR: u8 = 2;
+pub const PY_CALL: u8 = 3;
+pub const PY_CALL_METHOD: u8 = 4;
+pub const PY_GETITEM: u8 = 5;
+pub const PY_FROM: u8 = 6;
+pub const PY_TO: u8 = 7;
+pub const PY_LIST: u8 = 8;
+pub const PY_LEN: u8 = 9;
+pub const PY_EQ: u8 = 10;
+
+/// The Gexo type of a value going into Python or coming out: one of these,
+/// plus `PY_ARRAY * depth` for an array (`int[]` is `PY_T_INT + PY_ARRAY`).
+pub const PY_T_INT: u8 = 1;
+pub const PY_T_FLOAT: u8 = 2;
+pub const PY_T_BOOL: u8 = 3;
+pub const PY_T_STR: u8 = 4;
+pub const PY_T_CHAR: u8 = 5;
+pub const PY_T_PY: u8 = 6;
+pub const PY_ARRAY: u8 = 16;
+
+/// The message when Python cannot be used at all (WebAssembly, or a GVM
+/// built without the `native` feature).
+pub const PY_UNAVAILABLE_PLAYGROUND: &str = "Python imports are not available in the playground";
+
+/// The message of every field read or write (and method call) on `null`.
+pub const NULL_OBJECT: &str = "null object";
+
+/// The bytecode name of an object operation, for a type mismatch (only
+/// hand-written bytecode can cause one): `OBJ_GET_<kind>` is
+/// `array_get_op(kind)`, then OBJ_SET and OBJ_CHECK.
+pub fn object_op_name(op: i32) -> &'static str {
+    match op {
+        0 => "OBJ_GET_INT",
+        1 => "OBJ_GET_FLOAT",
+        2 => "OBJ_GET_BOOL",
+        3 => "OBJ_GET_STR",
+        4 => "OBJ_GET_REF",
+        5 => "OBJ_SET",
+        _ => "OBJ_CHECK",
+    }
+}
+
+/// A class as compiled code sees it, laid out as bytes with no pointers
+/// (so it can sit in an executable's data): `u32` field count `n`, `u32`
+/// name length, then `n` field kinds (`ARR_INT` ... `ARR_STR`, or `ARR_ARR`
+/// for an object or an array; plus `CLASS_CHAR` if the field's type is
+/// `char`, `char[]`, ...: printed as characters), then the name, then each
+/// field's name as `u32` length and bytes. Written by the GVM
+/// (`native/translate.rs`), read by the runtime (`object.rs`).
+pub const CLASS_KINDS_OFFSET: usize = 8;
+pub const CLASS_CHAR: u8 = 0x80;
+
+/// The most elements an array can have (2 GB of 8-byte slots).
+pub const MAX_ARRAY_LEN: i64 = 1 << 28;
+
+/// The bytecode name of an array operation, for the message of a kind
+/// mismatch (only hand-written bytecode can cause one).
+pub fn array_op_name(op: i32) -> &'static str {
+    match op {
+        0 => "ARR_GET_INT",
+        1 => "ARR_GET_FLOAT",
+        2 => "ARR_GET_BOOL",
+        3 => "ARR_GET_STR",
+        4 => "ARR_GET_ARR",
+        5 => "ARR_SET",
+        6 => "ARR_PUSH",
+        7 => "ARR_POP_INT",
+        8 => "ARR_POP_FLOAT",
+        9 => "ARR_POP_BOOL",
+        10 => "ARR_POP_STR",
+        11 => "ARR_POP_ARR",
+        _ => "ARR_LIT",
+    }
+}
+
+/// Arrays nested deeper than this print as `[...]`.
+pub const MAX_PRINT_DEPTH: usize = 1000;
+
+/// The op code of `ARR_GET_<kind>` (+ 7 for `ARR_POP_<kind>`).
+pub fn array_get_op(kind: u8) -> i32 {
+    kind as i32 - 1
 }
