@@ -1,0 +1,20 @@
+// Globals read and changed by functions: ints, floats, bools, strings.
+int g = 1;
+float f = 0.5;
+bool on = false;
+string log = "start";
+int calls = 0;
+int bump(int by) { g = g + by; calls++; return g * 10; }
+void note(string what) { log = log + " " + what; calls++; }
+void flip() { on = !on; f = f * 3.0; }
+println(g + bump(5));
+println(g);
+for (int i = 0; i < 3; i++) { note("n" + "x"); flip(); }
+println(log);
+println(on);
+println(f);
+println(calls);
+string copy = log;
+note("more");
+println(copy);
+println(log);

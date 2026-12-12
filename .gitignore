@@ -32,6 +32,6 @@ Desktop.ini
 website/
 delete/
 gvm/target/
-native/target/
 *.gxb
 *.gnxb
+playground/target/

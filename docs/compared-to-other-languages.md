@@ -9,8 +9,8 @@ Gexo takes **Python's readability** and **Java's and C++'s structure**: fixed ty
 | | Gexo | Python | Java | C++ |
 |---|---|---|---|---|
 | Types | static, declared | dynamic | static, declared | static, declared |
-| Runs as | bytecode on the GVM | bytecode on the Python VM | bytecode on the JVM | native machine code |
-| Compile step | `gexo.py build` (optional) | automatic, hidden | `javac` | `g++` / `clang++` |
+| Runs as | machine code (JIT) made from bytecode on the GVM; or a native executable | bytecode on the Python VM | bytecode on the JVM (JIT) | native machine code |
+| Compile step | `gexo build` (optional) | automatic, hidden | `javac` | `g++` / `clang++` |
 | Blocks | `{ }` | indentation | `{ }` | `{ }` |
 | Ends a statement | `;` | new line | `;` | `;` |
 | Where code starts | top of the file | top of the file | `main` method in a class | `main` function |
@@ -32,10 +32,10 @@ All four turn your text into something a machine can run, but in different ways.
 C++      source  ->  compiler  ->  machine code
 Java     source  ->  javac     ->  bytecode (.class)  ->  JVM
 Python   source  ->  (hidden)  ->  bytecode           ->  Python VM
-Gexo   source  ->  gexo.py    ->  bytecode (.gxb)   ->  GVM
+Gexo   source  ->  gexo       ->  bytecode (.gxb)   ->  GVM (machine code)
 ```
 
-Today the Gexo compiler is written in Python and the GVM in Rust. See [How it works](how-it-works.md).
+Today the Gexo compiler is written in Python and the GVM in Rust. By default the GVM turns the bytecode into machine code (a JIT, like the JVM does) and runs that. `gexo build --native` goes one step further and makes a standalone executable, like a C++ compiler. See [How it works](how-it-works.md) and [Speed](#speed) below.
 
 ## Hello world
 
@@ -126,7 +126,19 @@ x = "hello";
 ```
 
 ```text
-Semantic error: Cannot assign STRING_TYPE to variable 'x' of type INT_TYPE at line 2, column 1
+error: mismatched types: cannot assign a string to `x`, which is an int
+ --> prog.gx:2:5
+  |
+2 | x = "hello";
+  |     ^^^^^^^ this is a string
+  |
+note: `x` is declared as int here
+ --> prog.gx:1:5
+  |
+1 | int x = 5;
+  |     -
+  |
+help: use an int value, for example `x = 5;`
 ```
 
 ### A variable without a value
@@ -225,7 +237,13 @@ if (n) { println("yes"); }
 ```
 
 ```text
-Semantic error: 'if' condition must be BOOL_TYPE, but got INT_TYPE at line 2, column 1
+error: the `if` condition must be a bool, but this is an int
+ --> prog.gx:2:5
+  |
+2 | if (n) { println("yes"); }
+  |     ^ this is an int
+  |
+help: compare it to get a bool, for example `if (n != 0)`
 ```
 
 Write `if (n != 0)` instead.
@@ -266,7 +284,13 @@ println("age: " + 14);
 ```
 
 ```text
-Semantic error: Operator 'PLUS' cannot be applied to STRING_TYPE and INT_TYPE at line 1, column 17
+error: mismatched types: cannot add a string and an int
+ --> prog.gx:1:9
+  |
+1 | println("age: " + 14);
+  |         ^^^^^^^^^^^^ string + int
+  |
+help: Gexo does not turn other values into strings automatically; print the parts one after another: `print("age: "); println(14);`
 ```
 
 Python gives an error too. Java turns the number into text and prints `age: 14`. In C++ this does not do what you expect, because `"age: "` is not a `std::string`.
@@ -309,13 +333,46 @@ println(9223372036854775807 + 1);
 ```
 
 ```text
-Runtime error: Integer overflow (the number is too big for an int)
+error: integer overflow
+ --> prog.gx:1:9
+  |
+1 | println(9223372036854775807 + 1);
+  |         ^^^^^^^^^^^^^^^^^^^^^^^ the result does not fit in an int
+  |
+help: an int holds up to 9223372036854775807; use a float for bigger numbers
 ```
 
 A Gexo `int` is 64 bits, like a Java `long`, so it goes up to `9223372036854775807`. Going past that stops the program with an error. Java wraps around to a large negative number without telling you, C++ leaves the result undefined, and Python has no limit at all.
 
+## Speed
+
+Gexo runs as machine code by default, so number-heavy programs are about as fast as Java and C. Whole process, start-up included, best of 7 runs on one pinned core of an AMD Ryzen 9 7900X (Python 3.14, Java 17, `gcc -O2`; C and Java run the same algorithm, written by hand):
+
+| Benchmark | Gexo (JIT, default) | Gexo native exe | Gexo interpreter | Python 3.14 | C | Java 17 |
+|---|---|---|---|---|---|---|
+| `fib(32)`, 7 million calls | 0.013 s | 0.012 s | 0.052 s | 0.168 s | 0.003 s | 0.033 s |
+| 50 million loop rounds with `%` and `+` | 0.037 s | 0.030 s | 0.194 s | 2.121 s | 0.035 s | 0.064 s |
+| 10 million rounds of float maths | 0.015 s | 0.014 s | 0.083 s | 1.016 s | 0.013 s | 0.055 s |
+
+What this means:
+
+- **Machine code (the default)** is about as fast as C on loops and float maths (within about 15%) and faster than Java 17 on all three benchmarks, start-up included. The small gap to C is the overflow check after each `int` operation, which C does not do.
+- **Recursion** (`fib`) is 4 times slower than C, because C's compiler turns part of the recursion into a loop. It is still faster than Java here.
+- **The interpreter** is the fallback for a program the JIT cannot compile (this only happens with hand-written `.gxb` files whose types cannot be proven). It is 3 to 12 times faster than Python on these programs, and you can force it with `GVM_MODE=interp`.
+- **Python** is 13 to 68 times slower than Gexo's machine code on these benchmarks.
+- A **native executable** (`gexo build --native`) is as fast as the JIT. It saves the compile step at start-up and runs without Gexo installed.
+
+These are three small number-crunching programs. Real programs also spend time on strings, memory and input and output, and Gexo has no arrays, classes or standard library yet, so do not read this as "Gexo is as fast as C" in general. To measure yourself:
+
+```sh
+taskset -c 22 python gvm/bench/run.py --mode jit       # machine code
+taskset -c 22 python gvm/bench/run.py --mode interp --python   # interpreter and Python
+```
+
+(`taskset` pins the run to one core and exists on Linux only; leave it out elsewhere.) More benchmarks and how the speed is reached: [How it works](how-it-works.md).
+
 ## What Gexo does not have yet
 
-Compared to the other three, Gexo 0.1.0-alpha has no classes, arrays, imports, standard library, `const`, `char`, `break` or `continue`. See [Roadmap and limits](roadmap-and-limits.md).
+Compared to the other three, Gexo 0.0.1 (alpha) has no classes, arrays, imports, standard library, `const`, `char`, `break` or `continue`. See [Roadmap and limits](roadmap-and-limits.md).
 
 Next: [Command line](cli.md)

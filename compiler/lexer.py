@@ -1,5 +1,10 @@
 import os
 
+try:
+    from compiler.diagnostics import Diagnostic, make_error
+except ImportError:
+    from diagnostics import Diagnostic, make_error
+
 dictionary = {
     "global": "GLOBAL",
     "void": "VOID_TYPE",
@@ -54,11 +59,65 @@ punctuation = {
 
 
 class Token:
-    def __init__(self, type, value, line, column):
+    def __init__(self, type, value, line, column, length=None):
         self.type = type
         self.value = value
         self.line = line
         self.column = column
+        # How many characters the token takes in the source.
+        self.length = len(value) if length is None else length
+
+
+def syntax_error(message, line, column, length=1, label=None, help=None, notes=None):
+    return make_error(
+        SyntaxError,
+        Diagnostic("syntax", message, line, column, length, label, help, notes),
+    )
+
+
+# Characters Gexo does not know, with a hint for the usual reason they appear.
+unknown_character_help = {
+    "&": "for \"and\" write `&&`",
+    "|": "for \"or\" write `||`",
+    "#": "comments start with `//` (or `/* ... */` for several lines)",
+    "'": 'strings use double quotes, like `"text"`',
+    ":": "Gexo starts blocks with `{` and ends them with `}`, not with `:`",
+    "^": "Gexo has no `^` operator; multiply instead, for example `x * x`",
+    "?": "Gexo has no `? :` operator; use `if (...) { ... } else { ... }`",
+    "`": 'strings use double quotes, like `"text"`',
+    "\\": "a backslash is only allowed inside a string",
+}
+
+
+def _unknown_character(source, i, line, column):
+    char = source[i]
+    help = unknown_character_help.get(char)
+    if char == "'":
+        end = source.find("'", i + 1)
+        newline = source.find("\n", i + 1)
+        if end != -1 and (newline == -1 or end < newline):
+            inner = source[i + 1 : end]
+            help = f'strings use double quotes: write `"{inner}"`'
+    if char == ":":
+        line_start = source.rfind("\n", 0, i) + 1
+        words = source[line_start:i].split()
+        first = words[0] if words else ""
+        if first == "for":
+            help = "Gexo for-loops look like `for (int i = 0; i < 10; i++) { ... }`"
+        elif first in ("def", "fn", "func", "function"):
+            help = "functions look like `int name(int a) { ... }`, with braces instead of `:`"
+        elif first in ("if", "elif", "else", "while"):
+            help = "Gexo uses braces instead of `:`, for example `if (x > 0) { ... }`"
+    if help is None:
+        help = "remove it, or put it inside a string"
+    return syntax_error(
+        f"unexpected character {char!r}",
+        line,
+        column,
+        1,
+        "Gexo does not know this character",
+        help,
+    )
 
 
 def lex(source):
@@ -98,8 +157,13 @@ def lex(source):
                     word += source[i]
                 elif source[i] == ".":
                     if is_float:
-                        raise SyntaxError(
-                            f"Second '.' in number at line {line}, column {column}"
+                        raise syntax_error(
+                            "a number can only contain one `.`",
+                            line,
+                            column,
+                            1,
+                            "second `.` in this number",
+                            "remove the extra `.`, for example `3.14`",
                         )
                     is_float = True
                     word += source[i]
@@ -110,8 +174,13 @@ def lex(source):
                 column += 1
 
             if word.endswith("."):
-                raise SyntaxError(
-                    f"Number ends with '.' at line {start_line}, column {start_column}"
+                raise syntax_error(
+                    "a number cannot end with `.`",
+                    start_line,
+                    start_column,
+                    len(word),
+                    "this number ends with `.`",
+                    f"write `{word}0` for a float or `{word[:-1]}` for an int",
                 )
 
             if is_float:
@@ -149,9 +218,13 @@ def lex(source):
                 i += 1
 
             if not closed:
-                raise SyntaxError(
-                    f"Unterminated comment starting at line {comment_line}, "
-                    f"column {comment_column}"
+                raise syntax_error(
+                    "unterminated comment",
+                    comment_line,
+                    comment_column,
+                    2,
+                    "this comment is never closed",
+                    "add `*/` where the comment should end",
                 )
 
         elif source[i] in punctuation:
@@ -203,12 +276,17 @@ def lex(source):
                 column += 1
 
             if not closed:
-                raise SyntaxError(
-                    f"Unterminated string starting at line {start_line}, "
-                    f"column {start_column}"
+                raise syntax_error(
+                    "unterminated string",
+                    start_line,
+                    start_column,
+                    len(word) + 1,
+                    "this string has no closing `\"`",
+                    'add a closing `"` before the end of the line '
+                    "(a string cannot span several lines)",
                 )
 
-            tokens.append(Token("STRING", word, start_line, start_column))
+            tokens.append(Token("STRING", word, start_line, start_column, len(word) + 2))
 
         elif source[i] == "\n":
             line += 1
@@ -220,11 +298,9 @@ def lex(source):
             i += 1
 
         else:
-            raise SyntaxError(
-                f"Unknown character {source[i]!r} at line {line}, column {column}"
-            )
+            raise _unknown_character(source, i, line, column)
 
-    tokens.append(Token("EOF", "", line, column))
+    tokens.append(Token("EOF", "", line, column, 0))
     return tokens
 
 

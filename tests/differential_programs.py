@@ -294,3 +294,90 @@ for (int i = 9223372036854775805; i <= 9223372036854775807; i++) { n++; }
 println(n);
 """),
 ]
+
+
+# Programs for the optimizer (compiler/codegen.py optimize_program). There is
+# no recorded output: test_differential.py checks that the optimized
+# bytecode prints exactly what the plain translation prints.
+OPTIMIZER_PROGRAMS = [
+    ("recursion past the limit calls a small helper", """
+void show(int n) { if (n % 100 == 0) { println(n); } }
+void rec(int n) { show(n); rec(n + 1); }
+rec(0);
+"""),
+    ("helper inlined below a recursive function", """
+int inc(int x) { return x + 1; }
+int down(int n) { if (n == 0) { return 0; } return inc(down(n - 1)); }
+println(down(500));
+println(down(998));
+println(down(999));
+"""),
+    ("functions that change globals", """
+int g = 1;
+int bump(int by) { g = g + by; return g * 10; }
+int r = g + bump(5);
+println(r);
+println(g);
+string s = "a";
+void add(string t) { s += t; }
+for (int i = 0; i < 3; i++) { add("b"); s += "c"; }
+println(s);
+float f = 0.5;
+float half() { f = f / 2.0; return f; }
+println(f * half() + f);
+"""),
+    ("constant folding and overflow", """
+println(2 * 3 + 4 - 10 / 3 % 2);
+println(-7 / 2); println(-7 % 2); println(7 % -2);
+println(0.1 + 0.2); println(1.0 / 3.0 * 3.0); println(-0.0); println(0.0 * -1.0);
+println("ab" + "cd" + "e");
+println(3 < 4 && 4.5 >= 4.5 || false);
+println(!(1 == 1));
+println(9223372036854775807 - 1 + 1);
+int big = 9223372036854775807;
+println(big - 1);
+println(4611686018427387904 * 2);
+"""),
+    ("constant division by zero", """
+println("before");
+int z = 0;
+println(10 / 2);
+println(10 % 0);
+"""),
+    ("branches, early returns and dead code", """
+int classify(int x) {
+    if (x < 0) { return -1; } else if (x == 0) { return 0; } else if (x < 10) { return 1; }
+    return 2;
+    println("never");
+}
+void loop(int n) {
+    int i = 0;
+    while (i < n) {
+        if (i % 2 == 0) { if (i % 3 == 0) { print("a"); } else { print("b"); } } else { print("c"); }
+        i++;
+    }
+    println();
+}
+for (int k = -2; k < 12; k += 3) { println(classify(k)); }
+loop(10);
+bool t = true;
+if (t) { println("yes"); }
+if (!t) { println("no"); }
+while (false) { println("never"); }
+for (int j = 10; j > 0; j--) { if (j == 3) { println(j); } }
+void early(int x) { if (x > 0) { return; } println("not positive"); }
+early(1); early(-1);
+"""),
+    ("strings through small functions", """
+string pad(string s, int n) { string out = s; for (int i = 0; i < n; i++) { out += "."; } return out; }
+string twice(string s) { return s + s; }
+string t = "x";
+string u = t;
+u += "y";
+println(t); println(u);
+println(pad(twice(u), 3));
+println(twice(twice("ab")) == "abababab");
+string e;
+println(e == "");
+"""),
+]

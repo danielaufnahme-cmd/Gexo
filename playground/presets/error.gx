@@ -1,0 +1,6 @@
+// A mistake on purpose: press Run to see the error.
+int total = 0;
+for (int i = 0; i < 3; i++) {
+    total += 1.5;
+}
+println(total);

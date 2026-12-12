@@ -1,0 +1,18 @@
+// A condition must be a bool. Combine tests with && (and), || (or) and ! (not).
+int age = 15;
+bool member = true;
+
+if (age >= 18) {
+    println("adult");
+} else if (age >= 13 && member) {
+    println("teen member");
+} else {
+    println("other");
+}
+
+int temperature = 23;
+if (temperature > 30 || temperature < 0) {
+    println("stay inside");
+} else {
+    println("go for a walk");
+}

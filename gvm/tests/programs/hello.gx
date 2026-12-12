@@ -1,0 +1,10 @@
+// The smallest program, and printing of each type.
+println("Hello, world!");
+print("no newline, ");
+println(42);
+println(-7);
+println(2.5);
+println(true);
+println(false);
+println();
+println("done");

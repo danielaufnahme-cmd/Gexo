@@ -1,0 +1,1 @@
+int f(int x) { return -x; } println(f(5)); println(f(-9223372036854775807 - 1));

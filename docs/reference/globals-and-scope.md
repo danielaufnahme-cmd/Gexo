@@ -16,7 +16,13 @@ println(local);
 ```
 
 ```text
-Semantic error: Variable 'local' does not exist at line 6, column 9
+error: cannot find variable `local` in this scope
+ --> prog.gx:6:9
+  |
+6 | println(local);
+  |         ^^^^^ not found
+  |
+help: declare it first, for example `int local = 0;`
 ```
 
 A `for` loop has its own scope for the variable in its initialiser.
@@ -35,7 +41,19 @@ void f() {
 ```
 
 ```text
-Semantic error: Variable 'a' is already declared at line 4, column 9
+error: variable `a` is already declared
+ --> prog.gx:4:13
+  |
+4 |         int a = 2;
+  |             ^ declared again here
+  |
+note: first declared here
+ --> prog.gx:2:9
+  |
+2 |     int a = 1;
+  |         -
+  |
+help: a block cannot reuse a name from an outer block of the same function; pick another name
 ```
 
 Two separate blocks may reuse a name, because neither is inside the other.
@@ -175,7 +193,13 @@ show();
 ```
 
 ```text
-Semantic error: Variable 'total' does not exist at line 2, column 13
+error: cannot find variable `total` in this scope
+ --> prog.gx:2:13
+  |
+2 |     println(total);
+  |             ^^^^^ not found
+  |
+help: declare it first, for example `int total = 0;`
 ```
 
 ```java
@@ -184,7 +208,19 @@ int a = 2;
 ```
 
 ```text
-Semantic error: Variable 'a' is already declared at line 2, column 1
+error: variable `a` is already declared
+ --> prog.gx:2:5
+  |
+2 | int a = 2;
+  |     ^ declared again here
+  |
+note: first declared here
+ --> prog.gx:1:12
+  |
+1 | global int a = 1;
+  |            -
+  |
+help: to change its value, leave out the type: `a = ...;`, or pick another name
 ```
 
 Move the declaration above the function to fix it.

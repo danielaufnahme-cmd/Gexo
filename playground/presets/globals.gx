@@ -1,0 +1,22 @@
+// A global lives for the whole program and can be declared anywhere,
+// even inside a function.
+global int total = 0;
+
+void add(int points) {
+    total += points;
+    global string last = "add was called";
+}
+
+void setup() {
+    global int ready = 5;
+}
+
+add(3);
+add(4);
+println(total);
+println(last);
+
+// Every global exists from the start, with the default value of its type.
+println(ready);
+setup();
+println(ready);

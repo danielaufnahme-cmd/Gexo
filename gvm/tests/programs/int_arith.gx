@@ -1,0 +1,12 @@
+// Int ops: truncating division, the remainder's sign follows the left side.
+int a = 17;
+int b = -5;
+println(a + b); println(a - b); println(a * b); println(a / b); println(a % b);
+println(-a / 5); println(-a % 5); println(a / 7); println(a % 7); println(a % -1); println(a / -1);
+int big = 9223372036854775807;
+int small = -9223372036854775807 - 1;
+println(big); println(small); println(small % -1); println(small / 2); println(small % 7);
+println(big - 1 + 1); println(-big);
+int k = 0;
+for (int i = 1; i <= 10; i++) { k = k * 3 + i % 4 - i / 3; }
+println(k);

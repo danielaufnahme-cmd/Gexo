@@ -55,7 +55,19 @@ x = "five";
 ```
 
 ```text
-Semantic error: Cannot assign STRING_TYPE to variable 'x' of type INT_TYPE at line 4, column 1
+error: mismatched types: cannot assign a string to `x`, which is an int
+ --> prog.gx:4:5
+  |
+4 | x = "five";
+  |     ^^^^^^ this is a string
+  |
+note: `x` is declared as int here
+ --> prog.gx:1:5
+  |
+1 | int x = 1;
+  |     -
+  |
+help: use an int value, for example `x = 5;`
 ```
 
 ## Compound assignment
@@ -78,8 +90,8 @@ println(n);
 `+=` also works on strings:
 
 ```java
-string s = "Geo";
-s += "nex";
+string s = "Ge";
+s += "xo";
 println(s);
 ```
 
@@ -96,7 +108,19 @@ f += 1;
 ```
 
 ```text
-Semantic error: Operator 'PLUS_EQUALS' cannot assign INT_TYPE to 'f' of type FLOAT_TYPE at line 2, column 1
+error: mismatched types: cannot add an int to `f` with `+=`, because `f` is a float
+ --> prog.gx:2:6
+  |
+2 | f += 1;
+  |      ^ this is an int
+  |
+note: `f` is declared as float here
+ --> prog.gx:1:7
+  |
+1 | float f = 1.5;
+  |       -
+  |
+help: write `1.0` to make it a float
 ```
 
 ```java
@@ -131,7 +155,11 @@ b++;
 ```
 
 ```text
-Semantic error: Increment operator 'PLUS_PLUS' requires INT_TYPE or FLOAT_TYPE, but 'b' is BOOL_TYPE at line 2, column 1
+error: `++` only works on int and float, but `b` is a bool
+ --> prog.gx:2:1
+  |
+2 | b++;
+  | ^^^ `b` is a bool
 ```
 
 ## Names
@@ -144,7 +172,19 @@ int x = 6;
 ```
 
 ```text
-Semantic error: Variable 'x' is already declared at line 2, column 1
+error: variable `x` is already declared
+ --> prog.gx:2:5
+  |
+2 | int x = 6;
+  |     ^ declared again here
+  |
+note: first declared here
+ --> prog.gx:1:5
+  |
+1 | int x = 5;
+  |     -
+  |
+help: to change its value, leave out the type: `x = ...;`, or pick another name
 ```
 
 ```java
@@ -152,7 +192,13 @@ y = 5;
 ```
 
 ```text
-Semantic error: Variable 'y' does not exist at line 1, column 1
+error: cannot find variable `y` in this scope
+ --> prog.gx:1:1
+  |
+1 | y = 5;
+  | ^ not found
+  |
+help: to create a new variable, give it a type: `int y = 5;`
 ```
 
 Names cannot be keywords such as `int`, `if`, `print` or `println`.

@@ -1,0 +1,22 @@
+// Compares into bools, not, and every kind of conditional jump.
+int a = 3;
+int b = 5;
+println(a < b); println(a >= b); println(a == a); println(a != a);
+bool n = !(a != a);
+println(n);
+float x = 1.5;
+float y = 2.5;
+println(y <= x); println(y > x); println(x == 1.5); println(x != 1.5);
+print(false);
+println();
+if (n) { println("branch ok"); }
+if (!n) { println("bad"); }
+if (b < a) { println("bad"); } else if (a <= b) { println("le ok"); }
+if (a == 3 && b != 4 || false) { println("and/or ok"); }
+bool t = true;
+println(t == n); println(t != n);
+string s = "abc";
+println(s == "abc"); println(s != "abc"); println(s == "ab" + "c"); println(s == "abd");
+int i = 10;
+while (i > 0) { i = i - 3; }
+println(i);

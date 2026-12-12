@@ -1,0 +1,30 @@
+// Counting loops up and down, nested loops, while loops, break-like early returns.
+int total = 0;
+for (int i = 0; i < 10; i++) { total += i; }
+println(total);
+for (int i = 10; i > 0; i--) { total -= i; }
+println(total);
+int count = 0;
+for (int i = 0; i < 300; i++) {
+    for (int j = 0; j <= i; j++) {
+        if ((i + j) % 7 == 0) { count++; }
+    }
+}
+println(count);
+int find(int limit) {
+    for (int i = 0; i < limit; i++) {
+        if (i * i > 50) { return i; }
+    }
+    return -1;
+}
+println(find(100)); println(find(5));
+int n = 27;
+int steps = 0;
+while (n != 1) {
+    if (n % 2 == 0) { n = n / 2; } else { n = 3 * n + 1; }
+    steps++;
+}
+println(steps);
+int sum = 0;
+for (int i = 0; i < 5000000; i++) { sum = sum + i % 13; }
+println(sum);

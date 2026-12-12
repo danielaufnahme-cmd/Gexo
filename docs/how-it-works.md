@@ -15,15 +15,15 @@ AST
    |  semantic   compiler/semantic.py
    v
 checked AST
-   |  codegen    compiler/codegen.py
+   |  codegen    compiler/codegen.py     (with the optimizer)
    v
 bytecode  ---- optional: saved as a .gxb file
-   |  GVM        gvm/src/main.rs (Rust)
-   v
+   |  GVM        gvm/src/ (Rust): verifier, then machine code (JIT)
+   v                              or the interpreter
 output
 ```
 
-`gexo.py` ties the stages together. `check` stops after the semantic stage, `build` stops after code generation and writes the bytecode, and `run` goes all the way. See [Command line](cli.md).
+`gexo.py` (the `gexo` command) ties the stages together. `check` stops after the semantic stage, `build` stops after code generation and writes the bytecode, and `run` goes all the way. See [Command line](cli.md).
 
 We follow this small program through every stage:
 
@@ -80,27 +80,43 @@ Because this stage runs before anything executes, type mistakes are found before
 
 The code generator turns the checked AST into **bytecode**: a flat list of small instructions for each function. The top-level statements become a function named `<main>`. The `<` and `>` make sure it can never clash with a Gexo function, because Gexo names can't contain them.
 
-Each function gets numbered **registers** (`r0`, `r1`, ...): first its parameters and variables, then temporaries. The code generator also knows every type, so it picks a typed instruction: `ADD_INT` for two ints, `ADD_FLOAT` for floats, `CONCAT` for strings. For the program above, the generated code is (shown as `python compiler/codegen.py file.gx` prints it):
+Each function gets numbered **registers** (`r0`, `r1`, ...): first its parameters and variables, then temporaries. The code generator also knows every type, so it picks a typed instruction: `ADD_INT` for two ints, `ADD_FLOAT` for floats, `CONCAT` for strings. After generating the code, the **optimizer** (also in `compiler/codegen.py`) improves it without changing what the program does: it computes constant expressions at compile time (constant folding), copies the body of small functions into the places that call them (inlining), and removes code that can never run or whose result is never used (dead code). For the program above it goes further than you might expect: `add(2, 3)` is inlined and folded, so the compiled program just prints 5. The generated code is (shown as `python compiler/codegen.py file.gx` prints it):
 
 ```text
 add(a, b):
   registers: 3 (r0=a, r1=b)
-    0: (ADD_INT, [2, 0, 1])          r2 = r0 + r1
-    1: (RETURN, 2)                   return r2
+    0: (ADD_INT, [2, 0, 1])
+    1: (RETURN, 2)
+
 <main>():
-  registers: 2
-    0: (LOAD_CONST, [0, 2])          r0 = 2
-    1: (LOAD_CONST, [1, 3])          r1 = 3
-    2: (CALL, ['add', 0, 2, 0])      r0 = add(r0, r1)
-    3: (PRINTLN, 0)                  println(r0)
-    4: (HALT)
+  registers: 3
+    0: (LOAD_CONST, [2, 5])
+    1: (PRINTLN, 2)
+    2: (HALT)
 ```
+
+`add` is still there, because other code (or a `.gxb` file) could call it. Without the optimizer, `<main>` would load 2 and 3 into registers, `CALL add` and print the result. The compiler can also skip the optimizer (`CodeGenerator(optimize=False)`, used by tests that check the plain translation).
 
 ## 5. The GVM
 
-The Gexo Virtual Machine (GVM) runs bytecode. It is a **register machine** with call frames, like Lua's: an instruction reads and writes numbered registers directly. `LOAD_CONST` puts 2 and 3 into registers 0 and 1. `CALL add` makes those two registers the first registers of `add`, so they already are its parameters `a` and `b`. `ADD_INT` adds two registers into a third, `RETURN` hands the result back into the caller's register 0, and `PRINTLN` prints it.
+The Gexo Virtual Machine (GVM) runs bytecode. It is a **register machine** with call frames, like Lua's: an instruction reads and writes numbered registers directly. `LOAD_CONST` puts a value into a register and `PRINTLN` prints one. When a call is not inlined, `CALL add` makes the argument registers the first registers of `add`, so they already are its parameters `a` and `b`. `ADD_INT` adds two registers into a third and `RETURN` hands the result back into a register of the caller.
 
-The GVM raises the `Runtime error`s: division by zero, integer overflow and call depth above 1000.
+The GVM raises the `Runtime error`s: division by zero, integer overflow and call depth above 1000. The compiler gives each function a line table (which source line and column every instruction that can fail came from), so the error says where it happened, in every engine:
+
+```text
+error: division by zero
+ --> prog.gx:2:20
+  |
+2 |     return total / count;
+  |                    ^^^^^ this is 0
+  |
+help: check that `count` is not 0 before dividing
+note: called from `main` at prog.gx:7:9
+```
+
+`gexo run` gets the error from the GVM as one JSON line and shows it like a compile error. Run without `gexo` (a `.gxb` file, or an executable from `gexo build --native`), the GVM prints one line: `Runtime error: division by zero at prog.gx:2:20`.
+
+The GVM is also a library (`gvm/src/lib.rs`): `gvm::run_bytecode(json, &mut out)` runs a program with the interpreter and returns a runtime error with its place, without touching files or the process. Built with `--no-default-features` it compiles to WebAssembly (`wasm32-unknown-unknown`).
 
 The compiler is written in Python, the GVM in Rust. `gexo run file.gx` compiles in Python and hands the bytecode to the GVM program `gvm`. Before running, the GVM turns every name into a number (calls point straight at the function), checks every register and jump, and proves that every typed instruction gets the right type. Then its main loop needs no name lookups, no bounds checks and no type checks.
 
@@ -112,20 +128,48 @@ Why it is fast:
 - **No copying on calls.** Arguments are computed straight into the registers the called function uses as its parameters.
 - **Strings grow in place.** `s += "x"` adds to the end of `s` when nothing else uses that string.
 
-Timing (`python gvm/bench/run.py --python`, AMD Ryzen 9 7900X, best of several runs):
+Timing of the interpreter (`GVM_MODE=interp taskset -c 22 python gvm/bench/run.py --mode interp --python`, AMD Ryzen 9 7900X, one pinned core, best of 7 runs; the two older columns were measured when those versions were current):
 
-| Benchmark (`gvm/bench/`) | First Rust GVM (stack) | Rust GVM now | Python 3.14 |
-|---|---|---|---|
-| `fib`: `fib(32)`, 7 million calls | 0.26 s | 0.075 s | 0.17 s |
-| `loops`: 50 million loop rounds with `%` and `+` | 2.44 s | 0.33 s | 2.07 s |
-| `floats`: 10 million rounds of float maths | 1.32 s | 0.21 s | 1.01 s |
-| `strings`: 10 million `s += "ab"` | 0.49 s | 0.076 s | 0.21 s |
-| `calls`: 10 million small calls | 0.72 s | 0.12 s | 0.39 s |
-| `globals`: 20 million rounds in top-level code | 1.30 s | 0.19 s | 1.56 s |
+| Benchmark (`gvm/bench/`) | First Rust GVM (stack) | Register GVM, tagged values | Interpreter now | Python 3.14 |
+|---|---|---|---|---|
+| `fib`: `fib(32)`, 7 million calls | 0.26 s | 0.073 s | 0.052 s | 0.168 s |
+| `loops`: 50 million loop rounds with `%` and `+` | 2.44 s | 0.31 s | 0.194 s | 2.121 s |
+| `floats`: 10 million rounds of float maths | 1.32 s | 0.21 s | 0.083 s | 1.016 s |
+| `strings`: 10 million `s += "ab"` | 0.49 s | 0.065 s | 0.066 s | 0.201 s |
+| `calls`: 10 million small calls | 0.72 s | 0.12 s | 0.038 s | 0.386 s |
+| `globals`: 20 million rounds in top-level code | 1.30 s | 0.19 s | 0.119 s | 1.555 s |
 
-So the GVM is now 3 to 7 times faster than the first Rust GVM, 2 to 8 times faster than the same program written in Python, and a few hundred times faster than the very first GVM, which was written in Python.
+"Now": registers are untagged 8-byte words in the fast loop, calls save less, and the compiler folds constants and inlines small functions (`calls` has no calls left at all). So the interpreter is now 5 to 19 times faster than the first Rust GVM, 3 to 13 times faster than the same program written in Python, and a few hundred times faster than the very first GVM, which was written in Python.
 
 Values are numbers, booleans and strings, and Rust frees a string as soon as nothing uses it, so Gexo needs no garbage collector yet.
+
+### Machine code (JIT)
+
+By default the GVM does not interpret a program at all. Once it has proven every register's type, it translates the bytecode into machine code with [Cranelift](https://cranelift.dev) (the code generator of Wasmtime) and runs that:
+
+- One native function per Gexo function, called with the machine's normal calling convention. Registers become CPU registers where possible, not slots in memory.
+- Every typed instruction becomes a few machine instructions. `ADD_INT` is an add plus a jump on overflow, `x % 7` a multiply and a shift.
+- Integer overflow, division by zero and the 1000-call depth limit are still checked, with exactly the same messages and places. A runtime error prints everything the program printed so far, then the error.
+- Printing, strings and errors live in a small runtime library (`gvm/runtime/`) that the machine code calls. The interpreter prints floats with the same code, so all engines print the same.
+
+Compiling takes about half a millisecond for these programs, so there is no warm-up: the whole program is compiled before it starts. If a program cannot be compiled (only hand-written `.gxb` files whose types cannot be proven), the GVM runs it in its interpreter, without a message. `GVM_MODE` picks an engine by hand; see [Command line](cli.md#run).
+
+`gexo build --native file.gx` uses the same translation, writes the machine code to an object file and links it with the runtime into a standalone executable, using the system's C linker.
+
+Timing, whole process (start-up included), AMD Ryzen 9 7900X, one pinned core (`taskset -c 22`), best of 7 runs. C and Java run the same algorithm, written by hand in those languages:
+
+| Benchmark (`gvm/bench/`) | GVM, machine code (default) | Native executable | GVM interpreter (`GVM_MODE=interp`) | Python 3.14 | C (`gcc -O2`) | Java 17 |
+|---|---|---|---|---|---|---|
+| `fib`: `fib(32)`, 7 million calls | 0.013 s | 0.012 s | 0.052 s | 0.168 s | 0.003 s | 0.033 s |
+| `loops`: 50 million loop rounds | 0.037 s | 0.030 s | 0.194 s | 2.121 s | 0.035 s | 0.064 s |
+| `floats`: 10 million rounds of float maths | 0.015 s | 0.014 s | 0.083 s | 1.016 s | 0.013 s | 0.055 s |
+| `strings`: 10 million `s += "ab"` | 0.053 s | 0.038 s | 0.066 s | 0.201 s | | |
+| `calls`: 10 million small calls | 0.006 s | 0.006 s | 0.038 s | 0.386 s | | |
+| `globals`: 20 million rounds in top-level code | 0.020 s | 0.020 s | 0.119 s | 1.555 s | | |
+
+So machine code is 4 to 6 times faster than the interpreter on number-heavy code and 13 to 68 times faster than Python. On loops and float maths it is within about 15% of C. The rest of that gap is the overflow check after each int operation, which C does not do. `fib` is 4 times slower than C because C turns the recursion partly into a loop, but still faster than Java. Strings gain less: most of their time is spent copying bytes and allocating memory, which the runtime does the same way as the interpreter.
+
+The cost is size and build time: with the JIT the `gvm` binary is about 6.5 MB (5.6 MB stripped) instead of 0.6 MB, and a clean `cargo build --release` takes about 55 s instead of 4 s. `cargo build --release --no-default-features` builds the interpreter alone.
 
 Full instruction list, argument formats and translation rules: [Gexo bytecode](language/bytecode.md).
 
@@ -136,7 +180,7 @@ Full instruction list, argument formats and translation rules: [Gexo bytecode](l
 ```json
 {
  "format": "gxb",
- "version": 4,
+ "version": 5,
  "functions": {
   "<main>": {
    "params": [],
@@ -147,9 +191,11 @@ Full instruction list, argument formats and translation rules: [Gexo bytecode](l
     ["PRINTLN", 0],
     ["HALT", null]
    ],
-   "globals": 0
+   "globals": 0,
+   "lines": []
   }
- }
+ },
+ "source": "hello.gx"
 }
 ```
 
@@ -158,11 +204,13 @@ Full instruction list, argument formats and translation rules: [Gexo bytecode](l
 | Field | Meaning |
 |---|---|
 | `format` | always `"gxb"`. Anything else is rejected. |
-| `version` | the bytecode version, currently `4`. A different number is rejected. |
+| `version` | the bytecode version, currently `5`. A different number is rejected. |
 | `functions` | maps each function name to its `params`, `locals` (names of the first registers), number of `registers` and its `code`. `<main>` also says how many `globals` it has. |
 | `code` | a list of `[instruction, argument]` pairs. The argument is `null` when unused, a register number, or a list. |
+| `lines` | the line table: which source line and column each instruction that can fail came from. It is how runtime errors know their place. |
+| `source` | the name of the source file, used in runtime errors. |
 
-`gexo run file.gxb` loads the file and starts the GVM directly. It skips the lexer, parser, semantic check and code generator, so the type check is not repeated. Only run `.gxb` files that you built yourself or trust.
+`gexo run file.gxb` loads the file and starts the GVM directly. It skips the lexer, parser, semantic check and code generator. The GVM still runs its load-time verifier (registers, jumps and types are checked before anything runs), but only run `.gxb` files that you built yourself or trust.
 
 > [!NOTE]
 > The bytecode version will change when instructions change. Rebuild old `.gxb` files from source if the GVM says the version does not match.

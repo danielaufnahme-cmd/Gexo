@@ -1,0 +1,27 @@
+// Concat, shared strings, string parameters and results, growth in a loop.
+string greet(string who) { string h = "Hi "; string r = h + who; return r; }
+string s = "Hello";
+string t = s + ", ";
+t = t + "world";
+println(t);
+string u = t;
+t += "!";
+println(t);
+println(u);
+println(greet("world"));
+greet(s);
+string g = "";
+for (int i = 0; i < 5; i++) { g += "ab"; }
+println(g);
+string grow = "";
+for (int i = 0; i < 100000; i++) { grow += "x"; }
+println(grow == grow + "");
+string w = "tab\there # not a comment";
+println(w);
+print(s); print(", "); println("end");
+string e = "";
+println(e == "");
+string x = "a";
+x = x + x;
+x = "b" + x;
+println(x);

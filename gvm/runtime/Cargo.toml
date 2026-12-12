@@ -1,0 +1,17 @@
+[package]
+name = "gexo-rt"
+version = "0.1.0"
+edition = "2021"
+description = "Gexo native runtime: printing, strings, runtime errors (shared by JIT and AOT executables)"
+license = "MIT"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = ["ffi"]
+# Everything compiled code calls (needs libc). Off: only float formatting.
+ffi = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(gx_staticlib)"] }

@@ -1,0 +1,39 @@
+// A function has a return type, a name, typed parameters and a body.
+int max(int a, int b) {
+    if (a > b) {
+        return a;
+    }
+    return b;
+}
+
+// A function that gives nothing back is void.
+void banner(string text) {
+    println("=====");
+    println(text);
+    println("=====");
+}
+
+bool isPrime(int n) {
+    if (n < 2) {
+        return false;
+    }
+    for (int d = 2; d * d <= n; d++) {
+        if (n % d == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+println(max(3, 9));
+println(max(12, 4));
+banner("Gexo");
+
+print("primes below 30: ");
+for (int n = 2; n < 30; n++) {
+    if (isPrime(n)) {
+        print(n);
+        print(" ");
+    }
+}
+println();

@@ -1,0 +1,24 @@
+// Float maths and Python-repr printing, including an exact decimal tie
+// (Python rounds those half to even).
+println(0.1 + 0.2);
+println(3.0);
+println(10000000000000000.0);
+println(0.000015);
+println(0.0001);
+println(123456789012345680.0);
+println(1234567890123456.7);
+println(568082211600105.25);
+println(0.0 * -1.0);
+println(1.0 / 3.0); println(1.0 - 3.0); println(3.0 * 3.0);
+println(-7.5 % 2.0); println(7.5 % -2.0); println(-(7.5));
+int i = 42;
+float f = i * 1.0;
+println(f);
+float big = 1.0;
+for (int j = 0; j < 400; j++) { big *= 10.0; }
+println(big); println(-big); println(big - big);
+float tiny = 1.0;
+for (int j = 0; j < 1074; j++) { tiny = tiny / 2.0; }
+println(tiny);
+float half = 0.5;
+println(half < 1.0); println(1.0 / half); println(2.0 - half); println(half * 4.0);

@@ -1,16 +1,19 @@
 # Command line
 
-`gexo.py` is the one entry point for checking, building and running Gexo programs.
+The `gexo` command is the one entry point for checking, building and running Gexo programs. (It runs `gexo.py` from the repository; `python gexo.py` works the same when you have not installed it.)
 
 ```text
 gexo [check|build|run] <file.gx>
+gexo build --native <file.gx>
 gexo run <file.gxb>
-gexo update [--beta]
+gexo update [--beta | --alpha | --newest]
+gexo get <version>
+gexo get --list
 gexo version
 gexo help
 ```
 
-Run it from the folder where you cloned Gexo, or give the full path to `gexo.py`.
+After `./install.sh` the `gexo` command works from any folder. Without installing, run `python gexo.py` from the folder where you cloned Gexo, or give the full path to `gexo.py`.
 
 ## Commands
 
@@ -19,6 +22,7 @@ Run it from the folder where you cloned Gexo, or give the full path to `gexo.py`
 | `check` | `file.gx` | Lexes, parses and type-checks. Prints a summary. Nothing runs. |
 | `run` | `file.gx` | Compiles to bytecode in memory and runs it. |
 | `build` | `file.gx` | Compiles and writes `file.gxb` next to the source. |
+| `build --native` | `file.gx` | Compiles to a standalone executable `file` (`file.exe` on Windows) next to the source. |
 | `run` | `file.gxb` | Runs saved bytecode. No compile step. |
 
 `run` chooses by file name: a name ending in `.gxb` is loaded as bytecode, anything else is compiled as source.
@@ -60,6 +64,20 @@ gexo run add.gx
 5
 ```
 
+The GVM compiles the program to machine code first (a JIT) and runs that. A program it cannot compile, such as a hand-written `.gxb` file whose types it cannot prove, runs in the GVM's interpreter instead, without a message. The output is the same either way. `GVM_MODE` picks the engine, for testing and timing:
+
+| `GVM_MODE` | Engine |
+|---|---|
+| not set | machine code if it can, else the fast interpreter, else the checked interpreter |
+| `jit` | machine code only. If the program cannot be compiled, it prints why and exits with 1. |
+| `interp` | the fast interpreter if it can, else the checked one. No machine code. |
+| `fast` | the fast interpreter only (refuses programs it cannot run) |
+| `checked` | the checked interpreter: every value's type is checked as it runs |
+
+```sh
+GVM_MODE=interp gexo run add.gx
+```
+
 ### build
 
 ```sh
@@ -80,35 +98,71 @@ gexo run add.gxb
 5
 ```
 
+### build --native
+
+```sh
+gexo build --native add.gx
+```
+
+```text
+Built add
+```
+
+```sh
+./add
+```
+
+```text
+5
+```
+
+The executable runs on its own: it needs neither Python nor the GVM, only the system's C library. It prints what `gexo run` prints. A runtime error is shown as one line with its place, because the executable has no source text: `Runtime error: division by zero at add.gx:3:13`, and the exit code is 1. The GVM compiles the program to machine code and links it with the system's C linker (`cc`, `clang` or `gcc`; on Windows the Visual Studio linker `link.exe`), the same one Rust uses. `GEXO_LINKER=/path/to/linker` picks another one. Without a linker it says what to install; see [Getting started](getting-started.md#build-it). An existing file with the executable's name is overwritten.
+
 ## Help, version and update
 
 | Command | What it does |
 |---|---|
 | `help`, `-h`, `--help` | Lists every command and the repository and website links. |
-| `version`, `--version` | Prints the version, the channel, the commit and the install folder. |
-| `update`, `upgrade` | Updates to the newest release. |
-| `update --beta` | Updates to the newest development version (`main`). |
+| `version`, `--version` | Prints the version with its channel, the tag, the commit and the install folder. |
+| `update`, `upgrade` | Updates to the newest **release**. |
+| `update --beta` | Updates to the newest **beta or release**, whichever has the higher number. |
+| `update --alpha` | Updates to the newest published version of any kind. |
+| `update --newest` | Updates to the newest code on `main`, even if it is not published as a version yet. |
+| `get <version>` | Switches to exactly that version, older or newer, for example `gexo get 0.0.15`. |
+| `get --list` | Lists every published version, newest first. |
 
 ```text
 $ gexo version
-Gexo 0.1.0
-channel: beta
-commit:  eb79801
+Gexo 0.0.1 (alpha)
+tag:     none (development code, not a published version)
+commit:  d2e75b4
 folder:  /home/you/Gexo
 ```
 
-The channel is `release` when the install is exactly on a release tag (`v0.1.0`), and `beta` otherwise.
+On a published version the tag line shows the tag, for example `tag:     v0.0.1`.
 
-### update
+### Versions
 
-A Gexo install is a git clone, so `gexo update` works on that clone:
+A version has three numbers, `X.Y.Z`, and each is between 0 and 99. The numbers say how finished Gexo is:
 
-1. It refuses, and changes nothing, if the clone has uncommitted changes or local commits that are not on `origin`.
-2. It fetches from `origin`. `update` checks out the highest `vX.Y.Z` tag. `update --beta` switches to `main` and fast-forwards it.
-3. It rebuilds the Rust VM with `cargo`, and reinstalls the Python package if `pyproject.toml` changed.
-4. It prints the old and new version.
+| Version | Channel | Meaning |
+|---|---|---|
+| `0.0.1` to `0.0.99` | alpha | early, things change often |
+| `0.1.0` to `0.99.99` | beta | most things work, still changing |
+| `1.0.0` and up | release | stable |
 
-If there is no release yet, `update` says so and changes nothing; use `update --beta`. If the VM build fails, the old VM binary may still work; fix the error and run the `cargo build --release --manifest-path gvm/Cargo.toml` command shown. Needs `git` and Rust (`cargo`).
+Numbers may skip (`0.0.1` then `0.0.3`), but never go past 99: after `0.0.99` comes `0.1.0`. A published version is a git tag such as `v0.0.15` on GitHub. `tag: none` in `gexo version` means you have development code from `main` that is not a published version.
+
+### update and get
+
+A Gexo install is a git clone, so `update` and `get` work on that clone with git. No server is involved; everything comes from GitHub.
+
+1. They refuse, and change nothing, if the clone has uncommitted changes or local commits that are not on `origin`.
+2. They fetch the versions from `origin`, then switch to the chosen tag (or, for `update --newest`, to `main`).
+3. They rebuild the Rust VM with `cargo` (about a minute), and reinstall the Python package if `pyproject.toml` changed.
+4. They print the old and the new version.
+
+If no version of the wanted kind exists yet, `update` says so, changes nothing and suggests another option. `get` with a version that does not exist points to `gexo get --list`. If the VM build fails, the old VM binary may still work; fix the error and run the `cargo build --release --manifest-path gvm/Cargo.toml` command shown. Needs `git` and Rust (`cargo`).
 
 ## Exit codes
 
@@ -121,13 +175,13 @@ If there is no release yet, `update` says so and changes nothing; use `update --
 
 | Output | Meaning |
 |---|---|
-| `Syntax error: ...` | invalid code. See [Errors](reference/errors.md). |
-| `Semantic error: ...` | rule violation. |
-| `Runtime error: ...` | failure while running. |
+| `error: ...` with `-->`, the source line and a caret | a syntax, semantic or runtime error. See [Errors](reference/errors.md). |
+| `Runtime error: ... at prog.gx:3:14` | a runtime error without the source: running a `.gxb` file with `gvm` directly, or an executable from `build --native`. |
 | `GEXO: file 'x' not found` | the file does not exist |
 | `GEXO: no file to compile given` | no arguments. Prints the help text and exits with 1. |
 | `Runtime error: 'x' is not a valid .gxb file` | the file is not Gexo bytecode |
-| `Runtime error: 'x' has bytecode version N, but this GVM runs version 3; build it again` | the file was built by a different version |
+| `Runtime error: 'x' has bytecode version N, but this GVM runs version 5; build it again` | the file was built by a different version |
+| `GEXO: no C linker found ...` | `build --native` needs a C linker. The message says what to install. |
 
 If you pass a file name that does not end in `.gxb`, it is read as source code. A file named `b1.txt` that does not exist gives `file 'b1.txt' not found`.
 
@@ -146,3 +200,13 @@ gvm/target/release/gvm hello.gxb   # runs a built program on the GVM
 Run these from the repository root.
 
 Next: [Running and debugging](running-and-debugging.md)
+
+## Easter eggs
+
+Gexo hides three small extras for curious programmers. None of them ever run by accident: each one only happens when you ask for it on purpose.
+
+- `import gexo.zen;` prints the Zen of Gexo, a few short principles behind the language. The `gexo.` name is reserved for official modules, so no package can ever take it.
+- `gexo coffee` is a hidden command that prints a cup of coffee and reminds you to take a break. Even compilers think you deserve one.
+- `gexo --origin` tells the story of how Gexo began: as Geonex in 2026, a one-person project that grew into its own language.
+
+They only print text. They never change your files, use the network or touch how your programs run.

@@ -145,6 +145,9 @@ def check_ast_node(node, seen_classes=None):
         check_ast_node(node.left, seen_classes)
         check_ast_node(node.right, seen_classes)
 
+    elif type(node).__name__ == "Import":
+        assert node.module == "gexo.zen"
+
     else:
         raise AssertionError(f"Unknown AST node class: {type(node).__name__}")
 
@@ -209,6 +212,17 @@ def test_stress_file():
 def test_valid_syntax_and_ast():
     global passed, failed
 
+    program, _ = expect_valid("import gexo.zen anywhere at the top level", 'println(1);\nimport gexo.zen;\n')
+    if program is not None:
+        node = program.statements[1]
+        if type(node).__name__ != "Import" or node.module != "gexo.zen" or node.span != (2, 1, 2, 17):
+            passed -= 1
+            failed += 1
+            print(f"FAIL: import node -> {node!r} {getattr(node, 'span', None)}")
+    expect_syntax_error("import of another gexo module", "import gexo.io;", "there is no official module `gexo.io`")
+    expect_syntax_error("import of something else", "import os;", "Gexo has no imports")
+    expect_syntax_error("import inside a function", "void f() { import gexo.zen; }", "only works at the top level")
+
     expect_valid(
         "parser accepts undefined variable syntactically",
         "println(x);",
@@ -266,33 +280,33 @@ def test_valid_syntax_and_ast():
 
 
 def test_broken_eof_and_syntax():
-    expect_syntax_error("EOF after type", "int", "Expected IDENTIFIER, but got EOF")
-    expect_syntax_error("EOF after identifier", "int x", "Expected '=', ';', or '('")
-    expect_syntax_error("EOF after global", "global", "Expected a type, but got EOF")
-    expect_syntax_error("EOF after global type", "global int", "Expected IDENTIFIER, but got EOF")
-    expect_syntax_error("EOF after equals", "int x =", "Expected a value, but got EOF")
-    expect_syntax_error("EOF after binary op", "int x = 1 +", "Expected a value, but got EOF")
-    expect_syntax_error("EOF in parenthesized expr", "int x = (1 + 2", "Expected RPAREN, but got EOF")
-    expect_syntax_error("EOF in unclosed block", "void f() {", "Expected RBRACE to close the block")
-    expect_syntax_error("EOF after else", "if (true) { println(1); } else", "Expected LBRACE, but got EOF")
-    expect_syntax_error("EOF mid for", "for (int i = 0;", "Expected a value, but got EOF")
-    expect_syntax_error("EOF mid while", "while (", "Expected a value, but got EOF")
-    expect_syntax_error("EOF mid function call", "int f(int a) { return a; } f(1", "Expected RPAREN, but got EOF")
-    expect_syntax_error("EOF after void return", "void f() { return", "Expected a value, but got EOF")
+    expect_syntax_error("EOF after type", "int", "expected a name after `int`, found end of file")
+    expect_syntax_error("EOF after identifier", "int x", "missing `;` after `x`")
+    expect_syntax_error("EOF after global", "global", "expected a type after `global`, found end of file")
+    expect_syntax_error("EOF after global type", "global int", "expected a name after `int`, found end of file")
+    expect_syntax_error("EOF after equals", "int x =", "expected a value after `=`, found end of file")
+    expect_syntax_error("EOF after binary op", "int x = 1 +", "expected a value after `+`, found end of file")
+    expect_syntax_error("EOF in parenthesized expr", "int x = (1 + 2", "missing `)`")
+    expect_syntax_error("EOF in unclosed block", "void f() {", "has no closing `}`")
+    expect_syntax_error("EOF after else", "if (true) { println(1); } else", "expected `{` to start the body of this `else`, found end of file")
+    expect_syntax_error("EOF mid for", "for (int i = 0;", "expected a value after `;`, found end of file")
+    expect_syntax_error("EOF mid while", "while (", "expected a value, found end of file")
+    expect_syntax_error("EOF mid function call", "int f(int a) { return a; } f(1", "missing `)`")
+    expect_syntax_error("EOF after void return", "void f() { return", "missing `;` after `return`")
 
-    expect_syntax_error("missing semicolon on declaration", "int x = 5", "Expected SEMICOLON, but got EOF")
-    expect_syntax_error("missing semicolon on declaration after expr", "int x = 5 + 1", "Expected SEMICOLON, but got EOF")
-    expect_syntax_error("missing semicolon on assignment", "int x = 1; x = 2", "Expected SEMICOLON, but got EOF")
-    expect_syntax_error("missing semicolon on increment", "int x = 1; x++", "Expected SEMICOLON, but got EOF")
-    expect_syntax_error("missing semicolon on print", "println(1)", "Expected SEMICOLON, but got EOF")
-    expect_syntax_error("missing semicolon on call statement", "void f() {} f()", "Expected SEMICOLON, but got EOF")
-    expect_syntax_error("missing semicolon on void return", "void f() { return }", "Expected a value, but got RBRACE")
-    expect_syntax_error("missing semicolon on non-void return", "int f() { return 1 }", "Expected SEMICOLON, but got RBRACE")
-    expect_syntax_error("void variable declaration", "void x = 5;", "Expected a type, but got VOID_TYPE")
-    expect_syntax_error("missing comma in function call", "int add(int a, int b) { return a + b; } add(1 2);", "Expected RPAREN, but got INTEGER")
-    expect_syntax_error("stray else statement", "else { println(1); }", "Expected a statement, but got ELSE")
-    expect_syntax_error("empty print() call", "print();", "Expected a value, but got RPAREN")
-    expect_syntax_error("broken for update", "for (int i = 0; i < 3; 123) {}", "Expected IDENTIFIER, but got INTEGER")
+    expect_syntax_error("missing semicolon on declaration", "int x = 5", "missing `;` at the end of the statement")
+    expect_syntax_error("missing semicolon on declaration after expr", "int x = 5 + 1", "missing `;` at the end of the statement")
+    expect_syntax_error("missing semicolon on assignment", "int x = 1; x = 2", "missing `;` at the end of the statement")
+    expect_syntax_error("missing semicolon on increment", "int x = 1; x++", "missing `;` at the end of the statement")
+    expect_syntax_error("missing semicolon on print", "println(1)", "missing `;` at the end of the statement")
+    expect_syntax_error("missing semicolon on call statement", "void f() {} f()", "missing `;` at the end of the statement")
+    expect_syntax_error("missing semicolon on void return", "void f() { return }", "missing `;` after `return`")
+    expect_syntax_error("missing semicolon on non-void return", "int f() { return 1 }", "missing `;` at the end of the statement")
+    expect_syntax_error("void variable declaration", "void x = 5;", "a variable cannot have the type `void`")
+    expect_syntax_error("missing comma in function call", "int add(int a, int b) { return a + b; } add(1 2);", "expected `,` or `)` in the argument list, found `2`")
+    expect_syntax_error("stray else statement", "else { println(1); }", "`else` without a matching `if`")
+    expect_syntax_error("empty print() call", "print();", "`print` needs a value to print")
+    expect_syntax_error("broken for update", "for (int i = 0; i < 3; 123) {}", "expected a variable name, found `123`")
 
 
 def test_cli_execution():
@@ -323,7 +337,7 @@ def test_cli_execution():
             capture_output=True,
             text=True,
         )
-        if res.returncode == 1 and "Syntax error: Expected a value" in res.stdout and "Traceback" not in res.stderr:
+        if res.returncode == 1 and "error: expected a value after `=`" in res.stdout and "Traceback" not in res.stderr:
             passed += 1
             print("PASS: CLI rejects syntax error cleanly")
         else:

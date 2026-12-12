@@ -12,22 +12,42 @@ The goal of Gexo is to provide a simple, readable syntax while still being suita
 
 ## Project Status
 
-Gexo has reached a working alpha (`0.1.0-alpha`).
+Gexo is at version `0.0.1`, channel **alpha** (`gexo version` shows what you have). Versions are `X.Y.Z`, each number 0 to 99: `0.0.x` is alpha, `0.x` is beta, `1.x` and up is release. The version is set in one place, `pyproject.toml`.
 
-`gexo run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The lexer, parser, AST, semantic analysis, code generator and GVM all exist. The compiler is written in Python and the GVM in Rust.
+`gexo run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The compiler (lexer, parser, AST, semantic analysis, optimizer, code generator) is written in Python. The GVM is written in Rust: a typed register machine that checks every program before it runs (bytecode version 5, with a load-time verifier). By default it translates the program to machine code with a [Cranelift](https://cranelift.dev) JIT. If that is not possible it falls back to a fast interpreter, then to a fully checked one (`GVM_MODE=jit|interp|fast|checked` picks one by hand). `gexo build --native file.gx` makes a standalone executable.
 
-Not implemented yet: imports, a standard library, arrays, `const`, `char`, objects / classes, and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
+Errors look like those of Rust and Elm: the source line, a caret under the mistake, and a `help:` line. This is true for compile errors and for runtime errors, which also show the calls that led there.
+
+**Try Gexo in your browser: https://getgexo.dev/playground/** (the online playground is still being built, so it may not be online yet).
+
+Not implemented yet: arrays, classes / objects, a standard library, real imports (only `import gexo.zen;` works), `break` / `continue`, `char`, `const`, and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
 
 This project is not production-ready yet.
+
+## Speed
+
+The GVM runs programs as machine code, so number-heavy programs run about as fast as Java and C. Whole process, start-up included, best of 7 runs on one pinned core of an AMD Ryzen 9 7900X:
+
+| Benchmark | Gexo (JIT, default) | Gexo native exe | Gexo interpreter | Python 3.14 | C (`gcc -O2`) | Java 17 |
+|---|---|---|---|---|---|---|
+| `fib(32)`, 7 million calls | 0.013 s | 0.012 s | 0.052 s | 0.168 s | 0.003 s | 0.033 s |
+| 50 million loop rounds | 0.037 s | 0.030 s | 0.194 s | 2.121 s | 0.035 s | 0.064 s |
+| 10 million rounds of float maths | 0.015 s | 0.014 s | 0.083 s | 1.016 s | 0.013 s | 0.055 s |
+
+The interpreter is the fallback, and it is still 3 to 12 times faster than Python on these programs. `fib` is slower than C because C turns part of the recursion into a loop. More benchmarks and how to measure them: [Gexo compared to Python, Java and C++](docs/compared-to-other-languages.md#speed) and [How it works](docs/how-it-works.md).
 
 ## Documentation
 
 * **Documentation:** [`docs/README.md`](docs/README.md) (getting started, tutorial, language reference, command line and internals)
+* **Website:** https://getgexo.dev
+* **Playground:** https://getgexo.dev/playground/ (in progress)
+* **Roadmap:** [`ROADMAP.md`](ROADMAP.md)
+* **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 * **Devlog:** [`docs/devlog/`](docs/devlog/README.md) (what I worked on, day by day)
 
 ## Updating
 
-Run `gexo update` for the newest release, or `gexo update --beta` for the newest development version. `gexo version` shows what you have and `gexo help` lists every command.
+Run `gexo update` for the newest release, `gexo update --beta` for the newest beta, `gexo update --alpha` for the newest published version of any kind, or `gexo update --newest` for the newest code on GitHub. `gexo get <version>` switches to exactly one version and `gexo get --list` lists them. `gexo version` shows what you have and `gexo help` lists every command.
 
 ## Current Features
 
@@ -52,10 +72,13 @@ What works today:
 * `global` variables
 * Type checking and semantic checks (undefined names, argument count and types, return types, duplicate declarations)
 * Block scope
-* Runtime errors for division by zero and too-deep recursion
+* Runtime errors (division by zero, integer overflow, too-deep recursion) that show file, line, column, the source line and the calls that led there
+* A compiler optimizer: constant folding, inlining of small functions and dead-code removal
+* Machine-code execution (Cranelift JIT) and standalone executables (`gexo build --native`)
 * `//` and `/* */` comments
 * Line and column information for tokens
-* Syntax error reporting with line and column
+* Rust/Elm-style compile errors: source line, caret, notes and `help:` suggestions
+* `import gexo.zen;` (the only import so far)
 
 Example:
 
@@ -182,7 +205,7 @@ import py.math;         // Python module, through the py namespace
 
 More data formats (and Python libraries such as `py.numpy` or `py.pandas`) may be supported later. How Python code is run from Gexo has not been decided yet.
 
-* Imports: **not implemented yet**
+* Imports: **not implemented yet**. The one exception is the hidden `import gexo.zen;`, which prints the Zen of Gexo. Any other import is an error ("Gexo has no imports"), and the `gexo.` name is reserved for official modules.
 
 ### Planned for later
 
@@ -238,12 +261,13 @@ The development process, and where each stage lives:
 2. Parser (`compiler/parser.py`)
 3. Abstract Syntax Tree (`compiler/ast_nodes.py`)
 4. Semantic analysis and type checking (`compiler/semantic.py`)
-5. Code generation to Gexo bytecode (`compiler/codegen.py`) and the Gexo Virtual Machine, GVM, a typed register machine (`gvm/src/main.rs`). The compiler is written in Python, the GVM in Rust.
-6. Standard library
-7. Tooling
-8. Self-hosting
+5. Code generation to Gexo bytecode, with an optimizer (`compiler/codegen.py`)
+6. The Gexo Virtual Machine, GVM: a typed register machine in Rust (`gvm/`), with a load-time verifier, a fast interpreter and a Cranelift JIT. The compiler is written in Python, the GVM in Rust.
+7. Standard library (not started)
+8. Tooling (the `gexo` command exists; formatter, packages and editor support do not)
+9. Self-hosting
 
-Garbage collection is not needed yet: values are numbers, booleans and strings, and Rust frees each string when nothing uses it anymore. A garbage collector is planned for when arrays and classes arrive.
+Garbage collection is not needed yet: values are numbers, booleans and strings, and the GVM (written in Rust) frees each string when nothing uses it anymore. A garbage collector is planned for when arrays and classes arrive.
 
 The long-term goal is to write the compiler in Gexo itself, while the GVM stays in a low-level language (like `javac` and the JVM).
 
@@ -259,7 +283,7 @@ git clone https://github.com/danielaufnahme-cmd/Gexo.git && cd Gexo
 powershell -ExecutionPolicy Bypass -File install.ps1      # Windows
 ```
 
-You can also skip the install and run `python gexo.py` from the cloned folder instead of `gexo`. See [Getting started](docs/getting-started.md) for details.
+You need Python 3.9 or newer, Rust and git. You can also skip the install and run `python gexo.py` from the cloned folder instead of `gexo` (the GVM must be built once with `cargo build --release --manifest-path gvm/Cargo.toml`). See [Getting started](docs/getting-started.md) for details.
 
 To check a Gexo file (lexer, parser and semantic analysis; prints the functions and global variables):
 
@@ -280,9 +304,16 @@ gexo build path/to/file.gx    # writes path/to/file.gxb
 gexo run path/to/file.gxb     # runs the bytecode on the GVM
 ```
 
-A `.gxb` file is JSON with a format name and version, so a file built by an older version is rejected with a clear message.
+A `.gxb` file is JSON with a format name and version (currently 5), so a file built by an older version is rejected with a clear message.
 
-Errors are printed as `Syntax error: ...`, `Semantic error: ...` or `Runtime error: ...`.
+To make a standalone executable (needs a C linker, the same one Rust needs):
+
+```sh
+gexo build --native path/to/file.gx    # writes path/to/file (file.exe on Windows)
+./path/to/file
+```
+
+Errors are printed in the Rust/Elm style: `error: ...`, then the file, line and column, the source line with a caret, and a `help:` line. See [Errors](docs/reference/errors.md).
 
 Each compiler file also prints its own stage when run directly on `examples/hello.gx`:
 
@@ -302,6 +333,9 @@ python tests/test_parser.py
 python tests/test_semantic.py
 python tests/test_codegen.py
 python tests/test_gvm.py
+python tests/test_errors.py
+python tests/test_tools.py
+python tests/test_differential.py
 uv run --with pytest pytest -q
 ```
 
@@ -342,7 +376,14 @@ A short summary. See [`ROADMAP.md`](ROADMAP.md) for the full roadmap.
 * [x] Semantic analysis
 * [x] Type checking
 * [x] Code generation
-* [x] Runtime / virtual machine (Python version)
+* [x] Runtime / virtual machine (GVM in Rust, register machine)
+* [x] Optimizer
+* [x] Machine-code JIT and native executables
+* [x] Rust/Elm-style compile and runtime errors
+* [x] Versions, `gexo update` and `gexo get`
+* [ ] Online playground (in progress)
+* [ ] Arrays
+* [ ] `break` and `continue`
 * [ ] Standard library
 * [ ] Self-hosting
 

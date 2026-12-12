@@ -2,7 +2,7 @@
 
 This document defines the bytecode format used by the Gexo compiler (codegen)
 and executed by the Gexo Virtual Machine (GVM). It is the contract between
-`compiler/codegen.py` and `gvm/src/main.rs`. This is **bytecode version 4**.
+`compiler/codegen.py` and the GVM (`gvm/src/lib.rs`). This is **bytecode version 5**.
 
 ## 1. Basic model
 
@@ -28,10 +28,11 @@ and executed by the Gexo Virtual Machine (GVM). It is the contract between
 ```json
 {
   "format": "gxb",
-  "version": 4,
+  "version": 5,
+  "source": "prog.gx",
   "functions": {
-    "<main>":    {"params": [], "locals": ["x"], "globals": 1, "registers": 2, "code": [...]},
-    "factorial": {"params": ["n"], "locals": ["n"], "registers": 2, "code": [...]}
+    "<main>":    {"params": [], "locals": ["x"], "globals": 1, "registers": 2, "code": [...], "lines": [...]},
+    "factorial": {"params": ["n"], "locals": ["n"], "registers": 2, "code": [...], "lines": [...]}
   }
 }
 ```
@@ -44,9 +45,56 @@ and executed by the Gexo Virtual Machine (GVM). It is the contract between
 - `globals` (only in `<main>`): how many globals there are. They are the first
   `globals` names in `<main>`'s `locals`.
 - `code`: the instruction list. Jump targets are indexes into it.
+- `lines` (optional): the line table, see 1.1.
+- `source` (optional, top level): the `.gx` file the bytecode was built
+  from, as it was given to `gexo`. Runtime errors name it.
 - Top-level statements compile into `<main>`. `<main>` always ends with `HALT`.
-- A file with another `version` is refused: `'x.gxb' has bytecode version 3,
-  but this GVM runs version 4; build it again`.
+- A file with another `version` is refused: `'x.gxb' has bytecode version 4,
+  but this GVM runs version 5; build it again`.
+
+### 1.1 The line table
+
+Every instruction that can fail while running (int maths, `/` and `%`,
+`NEG_INT`, counting jumps, `CALL`, `ERROR`) has an entry in its function's
+`lines`, so a runtime error can say where it happened:
+
+```json
+"lines": [[pc, line, column, length], [pc, line, column, length, extra], ...]
+```
+
+- `pc`: the instruction's index in `code`; `line`, `column` (both from 1)
+  and `length` (in characters): the source it came from. For maths that is
+  the whole expression (`a * b`, `count += i`), for a call the call
+  (`f(x)`), for a counting loop its update (`i++`), for `ERROR` the literal.
+- `extra` (optional) is an object:
+  - `"zero": [line, column, length, "name"]`: the right side of a `/` or `%`,
+    shown for a division by zero. `name` is the variable's name if the right
+    side is a plain variable, else `""`.
+  - `"inlined": [["function", line, column, length], ...]`: the optimizer
+    copied this instruction in from a called function (4.10); these are the
+    calls it went through, innermost first, with the function the call is in.
+
+The table survives the optimizer: an instruction that is changed or moved
+keeps its entry. Entries past the end of `code` are ignored.
+
+A runtime error is reported with the place of the failing instruction (the
+divisor for a division by zero), a help line, and the calls waiting below it
+(each real frame's `CALL` entry, plus the `inlined` calls). `gvm` prints one
+line, `Runtime error: division by zero at prog.gx:7:17` (`at line 7,
+column 17` without a `source`). `gvm --json-errors` writes the error as one
+JSON line on stderr instead, which `gexo run` shows with the source line:
+
+```json
+{"error": "division by zero", "file": "prog.gx", "line": 7, "col": 17, "len": 5,
+ "label": "this is 0", "help": "check that `count` is not 0 before dividing",
+ "stack": [{"function": "main", "line": 12, "col": 5, "len": 9, "repeat": 1}], "more": 0}
+```
+
+`stack` is innermost first; calls repeated in a row (recursion) are folded
+into one entry with `repeat`, and after 10 entries the rest is only counted
+in `more`. Native code (the JIT and executables) reports the same: the
+failing instruction's site goes to the runtime's error helper, and every
+call records its site in a small table indexed by call depth.
 
 Look at the bytecode of a program with:
 
@@ -74,12 +122,12 @@ constant written into the instruction, `t` a jump target.
 ### Int maths
 
 All int results are checked: a result outside the 64-bit range stops the
-program with `Integer overflow (the number is too big for an int)`.
+program with `integer overflow`.
 
 | Name | Arg | Meaning |
 |---|---|---|
 | `ADD_INT`, `SUB_INT`, `MUL_INT` | `[d, a, b]` | `d = a + b`, `a - b`, `a * b` |
-| `DIV_INT`, `MOD_INT` | `[d, a, b]` | `d = a / b`, `a % b`, rounding toward zero (see 4.3). `Division by zero` if `b` is 0. |
+| `DIV_INT`, `MOD_INT` | `[d, a, b]` | `d = a / b`, `a % b`, rounding toward zero (see 4.3). `division by zero` if `b` is 0. |
 | `ADD_INT_K`, `SUB_INT_K`, `MUL_INT_K`, `DIV_INT_K`, `MOD_INT_K` | `[d, a, k]` | The same with a constant right side: `x + 1` is `ADD_INT_K [x, x, 1]`. |
 | `NEG_INT` | `[d, s]` | `d = -s` |
 
@@ -87,7 +135,7 @@ program with `Integer overflow (the number is too big for an int)`.
 
 | Name | Arg | Meaning |
 |---|---|---|
-| `ADD_FLOAT`, `SUB_FLOAT`, `MUL_FLOAT`, `DIV_FLOAT`, `MOD_FLOAT` | `[d, a, b]` | Float maths. `DIV_FLOAT` and `MOD_FLOAT` stop with `Division by zero` if `b` is 0.0. `MOD_FLOAT` takes the sign of `b` (see 4.3). |
+| `ADD_FLOAT`, `SUB_FLOAT`, `MUL_FLOAT`, `DIV_FLOAT`, `MOD_FLOAT` | `[d, a, b]` | Float maths. `DIV_FLOAT` and `MOD_FLOAT` stop with `division by zero` if `b` is 0.0. `MOD_FLOAT` takes the sign of `b` (see 4.3). |
 | `ADD_FLOAT_K`, `SUB_FLOAT_K`, `MUL_FLOAT_K`, `DIV_FLOAT_K` | `[d, a, k]` | The same with a constant right side. |
 | `RSUB_FLOAT_K`, `RDIV_FLOAT_K` | `[d, a, k]` | Constant on the left: `d = k - a`, `d = k / a`. |
 | `NEG_FLOAT` | `[d, s]` | `d = -s` |
@@ -140,7 +188,7 @@ further: `Invalid jump target`.
 | `CALL` | `[name, first, argc, d]` | Call `name`. Its `argc` arguments are already in registers `first`, `first+1`, ... Those registers become the called function's `r0`, `r1`, ... (no copying). The result goes into `d`; `d` is `null` to throw it away or for a `void` function. |
 | `RETURN` | `s` or `null` | End the function and hand `s` to the caller. `null`: return nothing (`void`). |
 
-A call more than 1000 frames deep stops with `Maximum call depth exceeded`.
+A call more than 1000 frames deep stops with `maximum call depth exceeded`.
 
 ### Output and stop
 
@@ -150,12 +198,16 @@ A call more than 1000 frames deep stops with `Maximum call depth exceeded`.
 | `PRINTLN` | `s` | Print `s` and a newline. |
 | `PRINTLN_EMPTY` | `null` | Print a newline (for `println();`). |
 | `HALT` | `null` | Stop. Emitted at the end of `<main>`. |
-| `ERROR` | `"message"` | Stop with `Runtime error: message`. Used for an int literal that is too big: `int x = 9223372036854775808;`. |
+| `ERROR` | `"message"` | Stop with `Runtime error: message`. Used for an int literal that is too big: `int x = 9223372036854775808;` (message `integer overflow`). |
 
 ## 3. Translation examples (AST node → bytecode)
 
-These are real output of the compiler, shown as the disassembler prints them:
+These are real output of the compiler's plain translation
+(`CodeGenerator(optimize=False)`), shown as the disassembler prints them:
 `index: (OP, arg)`. The `registers:` line names the variable registers.
+`gexo build` and `gexo run` then also optimize the code (see 4.10), so
+what they make is often shorter: constants are worked out, small functions
+are copied into their callers, and so on.
 
 ### 3.1 Literal / Identifier
 
@@ -402,7 +454,7 @@ As a value (`bool c = a || b;`) the jumps load `true` or `false`:
 
 ### 4.4 Division by zero
 
-The GVM stops with `Runtime error: Division by zero`. A division by a constant
+The GVM stops with `Runtime error: division by zero at ...`. A division by a constant
 zero (`x / 0`) becomes a failing instruction when the file is loaded, so it
 still only fails if the program gets there.
 
@@ -410,19 +462,28 @@ still only fails if the program gets there.
 
 - `bool`: `true` / `false`.
 - `int`: the decimal value (`5`).
-- `float`: like Python: always a decimal point (`3.0`, `0.1`), the shortest
-  digits that read back as the same number (`0.30000000000000004`), and an
-  exponent for very big or small numbers (`1e+17`, `1e-05`). Also `inf`,
-  `-inf`, `nan`.
+- `float`: exactly like Python's `repr`: always a decimal point (`3.0`,
+  `0.1`), the shortest digits that read back as the same number
+  (`0.30000000000000004`), and an exponent for very big or small numbers
+  (`1e+17`, `1e-05`). When two shortest candidates are exactly equally
+  close, the one ending in an even digit wins, as in Python:
+  `568082211600105.25` prints as `568082211600105.2`. Also `inf`, `-inf`,
+  `nan`.
 - `string`: the text as it is.
 - `print` writes no newline; `println` adds one; `println()` prints just a newline.
+
+Machine code (the JIT and `gexo build --native`) runs the same bytecode, so
+nothing in this file changes for it. It prints, fails and stops exactly like
+the interpreter, with the same messages, after the same output.
 
 ### 4.6 Calls
 
 - Arguments are computed left to right, each straight into its argument
   register.
 - The called function starts with its parameters set and all its other
-  registers empty.
+  registers empty. (The compiler always sets a register before reading it.
+  The GVM's checked loop really empties them; its fast loop does not need
+  to, see 4.9.)
 - A call statement of a non-void function still names a result register; the
   value is just never used.
 
@@ -462,10 +523,112 @@ when it is reached (`Invalid register`, `Invalid jump target`,
 
 Then it checks the types (`gvm/src/verify.rs`): it follows every path through
 the program and works out which types each register can hold. If every typed
-instruction is sure to get its type (always true for code from the compiler),
-the GVM runs a main loop without type checks. A hand-written file that might
-give `ADD_INT` a string still runs, with checks, and stops with
+instruction is sure to get its type, and every instruction that takes any
+type (`MOVE`, `PRINT`, `EQ`, `RETURN`, ...) gets a type that is known, the GVM
+runs the program with its fast loop (`gvm/src/fast.rs`). This is always true
+for code from the compiler. In the fast loop a register is a plain 8-byte
+word with no type tag (an int, the bits of a float, or a bool), and strings
+live in a second register file with the same numbers, so there are no type
+checks at run time and no registers to empty on a call.
+
+A hand-written file that might give `ADD_INT` a string still runs, with the
+checked loop, where every value carries its type, and stops with
 `Runtime error: Operator 'ADD_INT' cannot be applied to string and int`.
+Both loops give the same output and the same errors for every program the
+fast loop accepts.
+
+For tests, the environment variable `GVM_MODE` picks the loop:
+`GVM_MODE=checked` always uses the checked loop, and `GVM_MODE=fast` stops
+with an error if the program cannot use the fast loop.
+
+### 4.10 The optimizer
+
+After the translation, the compiler improves the bytecode
+(`optimize_program` in `compiler/codegen.py`). The program does exactly the
+same thing: the same output, and the same runtime error at the same point.
+
+- **Constants are worked out**: `2 * 3 + 4` becomes `10`, `"a" + "b"`
+  becomes `"ab"`, and a register that is known to hold a constant is used as
+  one (`MUL_INT [5, 3, 2]` with `r2 = 2` becomes `MUL_INT_K [5, 3, 2]`). Int
+  maths that would overflow and divisions by zero are left for the GVM, so
+  the program still stops with the error when it gets there. Floats are only
+  worked out for `+ - * /` with a finite result, which is exactly what the
+  GVM would get.
+- **Copies are skipped**: after `MOVE [6, 3]`, instructions read `r3`
+  instead of `r6`, and the `MOVE` goes away if nothing else needs it.
+- **Unused results go away**, but only for instructions that can never fail.
+- **Dead code goes away**: instructions that can never be reached, like the
+  code after a `return`.
+- **Jumps are shortened**: a jump to a jump goes straight to the end, a jump
+  to the next instruction is removed, and `if x jump A; jump B; A:` becomes
+  `if not x jump B`.
+- **`OP [t, ...]; MOVE [d, t]`** becomes `OP [d, ...]` when `t` is not used
+  afterwards.
+- **Small functions are copied into their callers** (inlined): a function of
+  at most 40 instructions that calls nothing itself. Its registers become
+  the caller's registers from the call's argument registers up, which the
+  call would have used anyway. A call is only inlined if it can never be the
+  one that goes past the limit of 1000 frames: the calling function must not
+  be reachable through recursion. So recursion is never inlined, and a
+  program that recurses too deep still stops with
+  `maximum call depth exceeded` at the same point. Inlined into `<main>`,
+  `GET_GLOBAL` / `SET_GLOBAL` become `MOVE`s of the global registers.
+
+Example: `sum` calls `clamp` in a loop.
+
+```java
+int clamp(int v) {
+    if (v > 1000) {
+        return v % 1000;
+    }
+    return v;
+}
+int sum(int n) {
+    int acc = 0;
+    int step = 2;
+    for (int i = 0; i < n; i++) {
+        acc = clamp(acc + i * step);
+    }
+    return acc;
+}
+println(sum(100));
+```
+
+Plain translation of `sum`:
+```
+sum(n):
+  registers: 6 (r0=n, r1=acc, r2=step, r3=i)
+    0: (LOAD_CONST, [1, 0])
+    1: (LOAD_CONST, [2, 2])
+    2: (LOAD_CONST, [3, 0])
+    3: (JUMP_IF_LE_INT, [0, 3, 8])
+    4: (MUL_INT, [5, 3, 2])
+    5: (ADD_INT, [4, 1, 5])
+    6: (CALL, ['clamp', 4, 1, 1])
+    7: (INC_JUMP_IF_LT_INT, [3, 0, 4])
+    8: (RETURN, 1)
+```
+
+Optimized: `clamp` is copied in (4-8), and `step` is the constant 2.
+```
+sum(n):
+  registers: 6 (r0=n, r1=acc, r2=step, r3=i)
+    0: (LOAD_CONST, [1, 0])
+    1: (LOAD_CONST, [3, 0])
+    2: (JUMP_IF_LE_INT_K, [0, 0, 10])
+    3: (MUL_INT_K, [5, 3, 2])
+    4: (ADD_INT, [4, 1, 5])
+    5: (JUMP_IF_LE_INT_K, [4, 1000, 8])
+    6: (MOD_INT_K, [1, 4, 1000])
+    7: (JUMP, 9)
+    8: (MOVE, [1, 4])
+    9: (INC_JUMP_IF_LT_INT, [3, 0, 3])
+   10: (RETURN, 1)
+```
+
+`sum` now calls nothing and is small, so `<main>` gets a copy of it too, with
+`n` known to be 100: the loop ends with `INC_JUMP_IF_LT_INT_K [3, 100, 2]`
+and the first test (`0 < n`) is gone.
 
 ## 5. Worked end-to-end: `factorial` and `run_demo` (from `examples/hello.gx`)
 
@@ -489,7 +652,8 @@ factorial(n):
     0: (JUMP_IF_GT_INT_K, [0, 1, 4])        # not n <= 1: go to else
     1: (LOAD_CONST, [1, 1])
     2: (RETURN, 1)                          # return 1
-    3: (JUMP, 8)                            # (never reached: both parts return)
+    3: (JUMP, 8)                            # (never reached: both parts return;
+                                            #  the optimizer removes it)
     4: (SUB_INT_K, [1, 0, 1])               # r1 = n - 1, the argument
     5: (CALL, ['factorial', 1, 1, 1])       # r1 = factorial(r1)
     6: (MUL_INT, [1, 0, 1])                 # r1 = n * r1

@@ -3,9 +3,16 @@
 //! Typed instructions like `ADD_INT` must get ints. Code from the Gexo
 //! compiler always does, but a hand-written .gxb file might not. This checker
 //! proves, before the program runs, that every typed instruction can only ever
-//! see the type it needs. If it can prove that for the whole program, the GVM
-//! runs a version of its main loop that skips the type checks (about 10-15%
-//! faster). If not, it runs the normal loop, which checks every value.
+//! see the type it needs. If it can prove that for the whole program,
+//! `fast::lower` uses the types found here to make typed instructions for
+//! the fast main loop, where registers are plain 8-byte words with no type
+//! tag (`fast.rs`). If not, the GVM runs the checked loop, which checks every
+//! value (`execute_checked` in main.rs).
+//!
+//! Memory safety does not depend on this checker: the fast loop keeps
+//! strings in their own register file, so a mistake here could only give a
+//! wrong value, never a dangling string. Its unit tests and a fuzz test are
+//! in tests.rs.
 //!
 //! How: for every instruction it works out which types each register could
 //! hold when that instruction runs ("register 3 is an int, register 4 an int
@@ -25,24 +32,44 @@ pub const NULL: u8 = 16;
 pub const UNDEFINED: u8 = 32;
 pub const ANY: u8 = 63;
 
-/// Beyond this many (instruction x register) entries the check is skipped
-/// and the program just runs with all type checks on.
+/// Beyond this many (instruction x register) entries, summed over all
+/// functions, the check is skipped and the program just runs with all type
+/// checks on.
 const MAX_WORK: usize = 20_000_000;
 
 #[derive(Clone, PartialEq)]
-struct Summary {
-    params: Vec<Vec<u8>>,
-    returns: Vec<u8>,
-    globals: Vec<u8>,
-    called: Vec<bool>,
+pub struct Summary {
+    /// Types each parameter of each function can get.
+    pub params: Vec<Vec<u8>>,
+    /// Types each function can return (`NULL` for `RETURN` with no value).
+    pub returns: Vec<u8>,
+    /// Types any code ever stores in each global.
+    pub globals: Vec<u8>,
+    /// Functions that can run at all.
+    pub called: Vec<bool>,
 }
 
-/// True if no typed instruction of the program can get a wrong type.
-pub fn is_well_typed(program: &Program) -> bool {
-    for f in &program.functions {
-        if f.code.len().saturating_mul(f.registers.max(1)) > MAX_WORK {
-            return false;
-        }
+/// What the checker found out about a well-typed program.
+pub struct Analysis {
+    pub summary: Summary,
+    /// For each function and instruction: the types each register can hold
+    /// when that instruction runs. `None`: the instruction never runs.
+    pub states: Vec<Vec<Option<Vec<u8>>>>,
+    /// True if no global can ever be read while it is undefined: every
+    /// `GET_GLOBAL`, and every call out of `<main>`, sees all globals set.
+    pub globals_always_set: bool,
+}
+
+/// Checks the types of the whole program. `None` if some typed instruction
+/// might get a wrong type (or the program is too big to check).
+pub fn analyze(program: &Program) -> Option<Analysis> {
+    let work: usize = program
+        .functions
+        .iter()
+        .map(|f| f.code.len().saturating_mul(f.registers.max(1)))
+        .fold(0, usize::saturating_add);
+    if work > MAX_WORK {
+        return None;
     }
     let count = program.functions.len();
     let mut summary = Summary {
@@ -54,25 +81,35 @@ pub fn is_well_typed(program: &Program) -> bool {
         called: vec![false; count],
     };
     summary.called[program.main] = true;
+    let mut states = vec![Vec::new(); count];
     loop {
         let before = summary.clone();
         let mut ok = true;
+        let mut globals_set = true;
         for function in 0..count {
             if summary.called[function] {
-                ok &= check_function(program, function, &mut summary);
+                let (good, set, function_states) = check_function(program, function, &mut summary);
+                ok &= good;
+                globals_set &= set;
+                states[function] = function_states;
             }
         }
         // Done when a whole round changed nothing: then every function was
         // checked with the final summaries.
         if summary == before {
-            return ok;
+            if !ok {
+                return None;
+            }
+            let globals_always_set = globals_set && summary.globals.iter().all(|t| t & UNDEFINED == 0);
+            return Some(Analysis { summary, states, globals_always_set });
         }
     }
 }
 
-/// Follows one function's code. Returns false if a typed instruction could
-/// get a wrong type.
-fn check_function(program: &Program, function: usize, summary: &mut Summary) -> bool {
+/// Follows one function's code. Returns (no typed instruction can get a wrong
+/// type, no global is read while it may be undefined, the types at each
+/// instruction).
+fn check_function(program: &Program, function: usize, summary: &mut Summary) -> (bool, bool, Vec<Option<Vec<u8>>>) {
     let f = &program.functions[function];
     let is_main = function == program.main;
     let globals = if is_main { program.globals } else { 0 };
@@ -83,6 +120,7 @@ fn check_function(program: &Program, function: usize, summary: &mut Summary) -> 
     states[0] = Some(entry);
     let mut work = vec![0usize];
     let mut ok = true;
+    let mut globals_set = true;
 
     while let Some(ip) = work.pop() {
         let mut state = states[ip].clone().unwrap();
@@ -104,7 +142,12 @@ fn check_function(program: &Program, function: usize, summary: &mut Summary) -> 
             Instr::LoadStr { d, .. } => write = Some((d, STR)),
             Instr::LoadNull { d } => write = Some((d, NULL)),
             // Reading an undefined global stops the program.
-            Instr::GetGlobal { d, g } => write = Some((d, summary.globals[g as usize] & !UNDEFINED)),
+            Instr::GetGlobal { d, g } => {
+                if is_main && state[g as usize] & UNDEFINED != 0 {
+                    globals_set = false;
+                }
+                write = Some((d, summary.globals[g as usize] & !UNDEFINED));
+            }
             Instr::SetGlobal { g, s } => {
                 summary.globals[g as usize] |= state[s as usize];
                 if is_main {
@@ -223,13 +266,17 @@ fn check_function(program: &Program, function: usize, summary: &mut Summary) -> 
             Instr::Call { function: callee, first, d } => {
                 let callee = callee as usize;
                 if callee == program.main {
-                    return false; // <main> must not be called: its registers are the globals
+                    // <main> must not be called: its registers are the globals
+                    return (false, false, states);
                 }
                 let first = first as usize;
                 if first < globals {
                     // The called function's registers would overlap the
                     // globals; the compiler never does that.
-                    return false;
+                    return (false, false, states);
+                }
+                if state[..globals].iter().any(|t| t & UNDEFINED != 0) {
+                    globals_set = false;
                 }
                 summary.called[callee] = true;
                 for (i, param) in summary.params[callee].iter_mut().enumerate() {
@@ -288,5 +335,5 @@ fn check_function(program: &Program, function: usize, summary: &mut Summary) -> 
             }
         }
     }
-    ok
+    (ok, globals_set, states)
 }

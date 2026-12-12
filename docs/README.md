@@ -1,8 +1,10 @@
 # Gexo documentation
 
-Official documentation for the Gexo programming language, version `0.1.0-alpha`.
+Official documentation for the Gexo programming language, version `0.0.1` (alpha).
 
-Gexo is a statically typed hobby language with a simple, readable syntax. Programs are compiled to bytecode and run on the Gexo Virtual Machine (GVM). The compiler is written in Python and the GVM in Rust.
+Gexo is a statically typed hobby language with a simple, readable syntax. Programs are compiled to bytecode and run on the Gexo Virtual Machine (GVM). The compiler is written in Python and the GVM in Rust. The GVM runs programs as machine code (a JIT), so number-heavy programs are about as fast as Java and C.
+
+Try Gexo in your browser: https://getgexo.dev/playground/ (in progress).
 
 ```java
 int square(int n) {
@@ -48,12 +50,12 @@ One page per topic. Each page is short and has examples with real output.
 
 | Page | What you get |
 |---|---|
-| [Command line](cli.md) | every `gexo.py` command and exit code |
+| [Command line](cli.md) | every `gexo` command and exit code |
 | [Releasing](releasing.md) | for the maintainer: how to make a release |
 | [Running and debugging](running-and-debugging.md) | running programs, reading errors, finding bugs with `println` |
 | [How it works](how-it-works.md) | lexer, parser, semantic analysis, code generation, GVM, the `.gxb` file |
 | [Gexo bytecode](language/bytecode.md) | full bytecode instruction list |
-| [Roadmap and limits](roadmap-and-limits.md) | what is not in the alpha yet |
+| [Roadmap and limits](roadmap-and-limits.md) | what is done, what is not in the alpha yet, and what comes next |
 
 ## Conventions
 

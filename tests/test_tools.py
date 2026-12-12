@@ -52,7 +52,7 @@ def make_world(folder):
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True)
     subprocess.run(["git", "init", "-q", "-b", "main", work], check=True)
     git(work, "remote", "add", "origin", origin)
-    commit(work, "pyproject.toml", 'version = "0.1.0"\n')
+    commit(work, "pyproject.toml", 'version = "0.0.1"\n')
     git(work, "push", "-q", "origin", "main")
     subprocess.run(["git", "clone", "-q", origin, install], check=True)
     return origin, work, install
@@ -86,9 +86,11 @@ def test_help():
         res = cli(*argv)
         assert res.returncode == 0
         for word in ("check", "build", "run <file.gx>", "run <file.gxb>",
-                     "update", "update --beta", "version", "help",
+                     "update", "update --beta", "update --alpha", "update --newest",
+                     "get <version>", "get --list", "version", "help",
                      "https://github.com/danielaufnahme-cmd/Gexo", "https://getgexo.dev"):
             assert word in res.stdout, (argv, word)
+        assert "coffee" not in res.stdout and "origin" not in res.stdout  # hidden
 
 
 def test_bare():
@@ -102,112 +104,180 @@ def test_version_cmd():
     for flag in ("version", "--version"):
         res = cli(flag)
         assert res.returncode == 0
-        assert "Gexo 0." in res.stdout and "channel:" in res.stdout
+        assert res.stdout.startswith("Gexo 0.") and "tag:" in res.stdout
         assert "commit:" in res.stdout and "folder:" in res.stdout
+
+
+def test_version_rules():
+    P = gexo_tools.parse_version
+    assert P("0.0.1") == (0, 0, 1) and P("v0.0.15") == (0, 0, 15) and P("1.2.99") == (1, 2, 99)
+    for bad in ("0.0.100", "1.2", "1.2.3.4", "a.b.c", "v", "", "0.0.-1", "100.0.0"):
+        assert P(bad) is None, bad
+    C = gexo_tools.channel_of
+    assert C((0, 0, 1)) == "alpha" and C((0, 0, 99)) == "alpha"
+    assert C((0, 1, 0)) == "beta" and C((0, 99, 99)) == "beta"
+    assert C((1, 0, 0)) == "release" and C((3, 2, 1)) == "release"
+
+
+def test_project_version_valid():
+    key = gexo_tools.parse_version(gexo_tools.project_version(ROOT_DIR))
+    assert key is not None, "pyproject.toml version breaks the X.Y.Z (0-99) rule"
+
+
+def publish(work, *tags):
+    for tag in tags:
+        commit(work, tag + ".txt")
+        git(work, "tag", tag)
+    git(work, "push", "-q", "origin", "main", "--tags")
 
 
 @with_world
 def test_version_channel(origin, work, install):
     _, out = run(gexo_tools.print_version, install)
-    assert "channel: beta" in out and "Gexo 0.1.0" in out
-    git(work, "tag", "v0.1.0")
-    git(work, "push", "-q", "origin", "v0.1.0")
+    assert "Gexo 0.0.1 (alpha)" in out and "tag:     none" in out
+    commit(work, "pyproject.toml", 'version = "1.0.0"\n')
+    publish(work, "v1.0.0")
     git(install, "fetch", "-q", "--tags", "origin")
-    git(install, "checkout", "-q", "v0.1.0")
+    git(install, "checkout", "-q", "v1.0.0")
     _, out = run(gexo_tools.print_version, install)
-    assert "channel: release" in out
+    assert "Gexo 1.0.0 (release)" in out and "tag:     v1.0.0" in out
 
 
 @with_world
-def test_release_highest_tag(origin, work, install):
-    for tag in ("v0.1.0", "v0.2.0", "v0.10.0", "v0.9.5", "notatag"):
-        commit(work, tag + ".txt")
-        git(work, "tag", tag)
-    git(work, "push", "-q", "origin", "main", "--tags")
-    expected = git(work, "rev-parse", "v0.10.0^{commit}")
-    code, out = run(gexo_tools.update, beta=False, root=install)
-    assert code == 0, out
-    assert head(install) == expected, out
-    assert "channel: release" in out and "->" in out
+def test_update_channels(origin, work, install):
+    publish(work, "v0.0.3", "v0.0.20", "v0.1.0", "v0.2.5", "v1.0.0", "v1.0.7", "v1.1.0",
+            "notatag", "v0.0.100", "v2.3")
+    # newest of each kind is the latest; add newer alpha/beta after the release
+    publish(work, "v0.3.0")
+    tag_commit = lambda t: git(work, "rev-parse", t + "^{commit}")
+    code, out = run(gexo_tools.update, "release", install)
+    assert code == 0 and head(install) == tag_commit("v1.1.0"), out
+    code, out = run(gexo_tools.update, "beta", install)
+    assert code == 0 and head(install) == tag_commit("v1.1.0"), out  # release is the highest beta-or-better
+    code, out = run(gexo_tools.update, "alpha", install)
+    assert code == 0 and head(install) == tag_commit("v1.1.0"), out
+    code, out = run(gexo_tools.update, "newest", install)
+    assert code == 0 and head(install) == head(work), out
+
+
+@with_world
+def test_update_beta_before_release(origin, work, install):
+    publish(work, "v0.0.5", "v0.1.2", "v0.0.9")
+    code, out = run(gexo_tools.update, "beta", install)
+    assert code == 0 and head(install) == git(work, "rev-parse", "v0.1.2^{commit}"), out
+    code, out = run(gexo_tools.update, "release", install)
+    assert code == 0 and "There is no release yet" in out and "--beta" in out, out
 
 
 @with_world
 def test_no_tags(origin, work, install):
     before = head(install)
-    code, out = run(gexo_tools.update, beta=False, root=install)
-    assert code == 0
-    assert "There is no release yet. You are on beta; use `gexo update --beta`." in out
+    code, out = run(gexo_tools.update, "release", install)
+    assert code == 0 and "There is no release yet" in out and "--newest" in out, out
+    code, out = run(gexo_tools.update, "alpha", install)
+    assert code == 0 and "There is no published version yet" in out, out
     assert head(install) == before
 
 
 @with_world
-def test_beta_fast_forward(origin, work, install):
+def test_newest_fast_forward(origin, work, install):
     commit(work, "new.txt")
     git(work, "push", "-q", "origin", "main")
-    code, out = run(gexo_tools.update, beta=True, root=install)
+    code, out = run(gexo_tools.update, "newest", install)
     assert code == 0, out
     assert head(install) == head(work)
-    assert "channel: beta" in out
+
+
+@with_world
+def test_get_version(origin, work, install):
+    publish(work, "v0.0.1", "v0.0.15", "v0.1.0")
+    code, out = run(gexo_tools.get, "0.0.15", install)
+    assert code == 0 and head(install) == git(work, "rev-parse", "v0.0.15^{commit}"), out
+    code, out = run(gexo_tools.get, "v0.0.1", install)   # downgrade, with or without v
+    assert code == 0 and head(install) == git(work, "rev-parse", "v0.0.1^{commit}"), out
+    before = head(install)
+    code, out = run(gexo_tools.get, "0.0.7", install)
+    assert code == 1 and "There is no version 0.0.7" in out and head(install) == before
+    code, out = run(gexo_tools.get, "0.0.100", install)
+    assert code == 1 and "not a version" in out
+    code, out = run(gexo_tools.list_versions, install)
+    assert code == 0, out
+    lines = out.splitlines()
+    assert "0.1.0" in lines[1] and "beta" in lines[1], out       # newest first
+    assert "0.0.1" in out and "you have this" in out
 
 
 @with_world
 def test_dirty_refused(origin, work, install):
-    commit(work, "new.txt")
-    git(work, "push", "-q", "origin", "main")
+    publish(work, "v0.0.2")
     with open(os.path.join(install, "pyproject.toml"), "a") as f:
         f.write("# local edit\n")
     before = head(install)
-    code, out = run(gexo_tools.update, beta=True, root=install)
-    assert code == 1 and "uncommitted" in out
-    assert head(install) == before
+    for fn, arg in ((gexo_tools.update, "newest"), (gexo_tools.get, "0.0.2")):
+        code, out = run(fn, arg, install)
+        assert code == 1 and "uncommitted" in out, out
+        assert head(install) == before
 
 
 @with_world
 def test_unpushed_refused(origin, work, install):
     commit(install, "mine.txt")
-    git(work, "tag", "v1.0.0")
-    git(work, "push", "-q", "origin", "v1.0.0")
+    publish(work, "v1.0.0")
     before = head(install)
-    for beta in (True, False):
-        code, out = run(gexo_tools.update, beta=beta, root=install)
+    for fn, arg in ((gexo_tools.update, "newest"), (gexo_tools.update, "release"),
+                    (gexo_tools.get, "1.0.0")):
+        code, out = run(fn, arg, install)
         assert code == 1 and "not on origin" in out, out
         assert head(install) == before
 
 
 @with_world
 def test_up_to_date(origin, work, install):
-    code, out = run(gexo_tools.update, beta=True, root=install)
-    assert code == 0 and "Already up to date" in out
-    git(work, "tag", "v1.0.0")
-    git(work, "push", "-q", "origin", "v1.0.0")
-    run(gexo_tools.update, beta=False, root=install)
-    code, out = run(gexo_tools.update, beta=False, root=install)
-    assert code == 0 and "Already up to date" in out
+    code, out = run(gexo_tools.update, "newest", install)
+    assert code == 0 and "Already there" in out
+    publish(work, "v1.0.0")
+    run(gexo_tools.update, "release", install)
+    code, out = run(gexo_tools.update, "release", install)
+    assert code == 0 and "Already there" in out
 
 
 def test_not_a_clone():
     with tempfile.TemporaryDirectory(dir=BASE) as folder:
-        code, out = run(gexo_tools.update, beta=False, root=folder)
+        code, out = run(gexo_tools.update, "release", folder)
         assert code == 1 and "not a git clone" in out
 
 
 def test_bad_option():
     code, out = run(gexo_tools.run_update, ["--nope"])
     assert code == 1 and "unknown option" in out
+    code, out = run(gexo_tools.run_get, [])
+    assert code == 1 and "Usage: gexo get" in out
+
+
+def test_easter_eggs():
+    res = cli("coffee")
+    assert res.returncode == 0 and "coffee" in res.stdout and "break" in res.stdout
+    res = cli("--origin")
+    assert res.returncode == 0 and "Geonex" in res.stdout and "2026" in res.stdout
 
 
 check("help lists commands and links", test_help)
 check("bare gexo keeps first line, exit 1", test_bare)
 check("version command", test_version_cmd)
-check("version channel beta/release", test_version_channel)
-check("update picks highest release tag", test_release_highest_tag)
+check("version rules: X.Y.Z, 0-99, channels", test_version_rules)
+check("pyproject version follows the rules", test_project_version_valid)
+check("version shows channel and tag", test_version_channel)
+check("update picks newest per channel", test_update_channels)
+check("update --beta before any release", test_update_beta_before_release)
 check("update with no tags", test_no_tags)
-check("update --beta fast-forwards", test_beta_fast_forward)
-check("update refuses dirty tree", test_dirty_refused)
-check("update refuses unpushed commits", test_unpushed_refused)
+check("update --newest fast-forwards", test_newest_fast_forward)
+check("get: up, down, unknown, invalid, list", test_get_version)
+check("update/get refuse dirty tree", test_dirty_refused)
+check("update/get refuse unpushed commits", test_unpushed_refused)
 check("update already up to date", test_up_to_date)
 check("update outside a git clone", test_not_a_clone)
-check("update rejects unknown option", test_bad_option)
+check("bad options", test_bad_option)
+check("hidden coffee and --origin", test_easter_eggs)
 
 print(f"\nResults: {passed} passed, {failed} failed")
 if failed:

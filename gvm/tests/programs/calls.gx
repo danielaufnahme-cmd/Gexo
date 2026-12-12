@@ -1,0 +1,24 @@
+// Direct calls: recursion, several typed parameters, void calls, thrown-away
+// results, mutual recursion, forward references.
+int fib(int n) {
+    if (n < 2) { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+float mix(int a, float b, bool add) {
+    float r = a * 1.0;
+    if (add) { r = r + b + 1.0; }
+    return r;
+}
+void shout(int x) { print("shout "); println(x); }
+bool is_even(int n) { if (n == 0) { return true; } return is_odd(n - 1); }
+bool is_odd(int n) { if (n == 0) { return false; } return is_even(n - 1); }
+string name(bool b) { if (b) { return "yes"; } return "no"; }
+println(fib(20));
+println(mix(7, 0.5, true));
+println(mix(7, 0.5, false));
+shout(7);
+fib(10);
+name(true);
+println(is_even(10));
+println(is_even(7));
+println(name(is_odd(3)) + name(false));

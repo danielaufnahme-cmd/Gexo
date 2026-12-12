@@ -1,0 +1,1 @@
+int f(int x) { return x * x; } println(f(3037000499)); println(f(3037000500));

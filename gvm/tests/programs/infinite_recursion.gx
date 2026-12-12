@@ -1,0 +1,1 @@
+void forever(int n) { if (n % 250 == 0) { println(n); } forever(n + 1); } forever(0);

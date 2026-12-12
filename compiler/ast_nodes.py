@@ -166,6 +166,17 @@ class Return(ASTNode):
         return f"Return(value={self.value!r})"
 
 
+class Import(ASTNode):
+    """`import gexo.zen;`: the only import there is (an easter egg)."""
+
+    def __init__(self, module, line=None, column=None):
+        super().__init__(line, column)
+        self.module = module
+
+    def __repr__(self):
+        return f"Import(module={self.module!r})"
+
+
 class Program(ASTNode):
     def __init__(self, statements, line=None, column=None):
         super().__init__(line, column)

@@ -1,0 +1,25 @@
+[package]
+name = "gexo-playground"
+version = "0.1.0"
+edition = "2021"
+description = "The GVM interpreter as a small WebAssembly module for the getgexo.dev playground"
+license = "MIT"
+publish = false
+
+# Not part of the gvm workspace: its own Cargo.lock and target/.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+# The interpreter only: no JIT, no native code, no files, no environment.
+gvm = { path = "../gvm", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

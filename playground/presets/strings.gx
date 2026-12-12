@@ -1,0 +1,22 @@
+// Strings are joined with + and compared with == and !=.
+string first = "Ada";
+string last = "Lovelace";
+string full = first + " " + last;
+println("Hello, " + full);
+
+if (first == "Ada") {
+    println("first name matches");
+}
+if (last != "Byron") {
+    println("last name is not Byron");
+}
+
+// Build a string in a loop.
+string line = "";
+for (int i = 0; i < 12; i++) {
+    line += "-";
+}
+println(line);
+
+// There are no escape sequences: \n is two characters.
+println("a\nb");

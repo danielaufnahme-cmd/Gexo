@@ -106,6 +106,7 @@ def test_stress_file():
 
 
 def test_valid_semantics():
+    expect_valid("import gexo.zen between statements", "int x = 1;\nimport gexo.zen;\nprintln(x);\n")
     expect_valid(
         "local variables and parameters reused across functions",
         """
@@ -240,7 +241,7 @@ def test_broken_scopes_and_functions():
         }
         println(secret);
         """,
-        "Variable 'secret' does not exist",
+        "cannot find variable `secret`",
     )
 
     expect_semantic_error(
@@ -251,7 +252,7 @@ def test_broken_scopes_and_functions():
         }
         param = 10;
         """,
-        "Variable 'param' does not exist",
+        "cannot find variable `param`",
     )
 
     expect_semantic_error(
@@ -264,7 +265,7 @@ def test_broken_scopes_and_functions():
             println(x);
         }
         """,
-        "Variable 'x' does not exist",
+        "cannot find variable `x`",
     )
 
     expect_semantic_error(
@@ -273,7 +274,7 @@ def test_broken_scopes_and_functions():
         int x = 1;
         int x = 2;
         """,
-        "Variable 'x' is already declared",
+        "variable `x` is already declared",
     )
 
     expect_semantic_error(
@@ -284,7 +285,7 @@ def test_broken_scopes_and_functions():
             int x = 2;
         }
         """,
-        "Variable 'x' is already declared",
+        "variable `x` is already declared",
     )
 
     expect_semantic_error(
@@ -295,7 +296,7 @@ def test_broken_scopes_and_functions():
             return x;
         }
         """,
-        "Variable 'x' is already declared",
+        "variable `x` is already declared",
     )
 
     expect_semantic_error(
@@ -305,7 +306,7 @@ def test_broken_scopes_and_functions():
             return a;
         }
         """,
-        "Duplicate parameter 'a'",
+        "duplicate parameter `a`",
     )
 
     expect_semantic_error(
@@ -316,7 +317,7 @@ def test_broken_scopes_and_functions():
             global int g = 2;
         }
         """,
-        "Variable 'g' is already declared",
+        "variable `g` is already declared",
     )
 
     expect_semantic_error(
@@ -328,25 +329,25 @@ def test_broken_scopes_and_functions():
             }
         }
         """,
-        "Nested functions are not allowed",
+        "functions cannot be defined inside other functions",
     )
 
     expect_semantic_error(
         "undefined variable in expression",
         "int a = missing + 1;",
-        "Variable 'missing' does not exist",
+        "cannot find variable `missing`",
     )
 
     expect_semantic_error(
         "undefined variable in assignment",
         "missing = 10;",
-        "Variable 'missing' does not exist",
+        "cannot find variable `missing`",
     )
 
     expect_semantic_error(
         "undefined function call",
         "missing_fn(1, 2);",
-        "Function 'missing_fn' is not defined",
+        "cannot find function `missing_fn`",
     )
 
     expect_semantic_error(
@@ -357,7 +358,7 @@ def test_broken_scopes_and_functions():
         }
         println(add(1));
         """,
-        "expects 2 argument(s), but got 1",
+        "expects 2 arguments, but 1 was given",
     )
 
     expect_semantic_error(
@@ -366,13 +367,13 @@ def test_broken_scopes_and_functions():
         void f() {}
         void f() {}
         """,
-        "Function 'f' is already defined",
+        "function `f` is already defined",
     )
 
     expect_semantic_error(
         "return outside function",
         "return 1;",
-        "'return' outside of a function",
+        "`return` outside of a function",
     )
 
     expect_semantic_error(
@@ -382,7 +383,7 @@ def test_broken_scopes_and_functions():
             return 1;
         }
         """,
-        "A void function cannot return a value",
+        "returns nothing (void), so `return` cannot give a value",
     )
 
     expect_semantic_error(
@@ -392,7 +393,7 @@ def test_broken_scopes_and_functions():
             return;
         }
         """,
-        "A non-void function must return a value",
+        "must return an int, but this `return` has no value",
     )
 
     expect_semantic_error(
@@ -418,7 +419,7 @@ def test_broken_expressions():
         int x = 1;
         println(add(x + 1, "hi"));
         """,
-        "expects INT_TYPE, but got STRING_TYPE",
+        "expects an int for `b`, but got a string",
     )
 
     expect_semantic_error(
@@ -432,7 +433,7 @@ def test_broken_expressions():
         }
         println(add(1, get_flag()));
         """,
-        "expects INT_TYPE, but got BOOL_TYPE",
+        "expects an int for `b`, but got a bool",
     )
 
     expect_semantic_error(
@@ -441,7 +442,7 @@ def test_broken_expressions():
         void v() {}
         int x = v();
         """,
-        "Void function 'v' cannot be used as a value",
+        "`v` returns nothing (void), so it cannot be used as a value",
     )
 
     expect_semantic_error(
@@ -451,7 +452,7 @@ def test_broken_expressions():
         int x = 1;
         x = v();
         """,
-        "Void function 'v' cannot be used as a value",
+        "`v` returns nothing (void), so it cannot be used as a value",
     )
 
     expect_semantic_error(
@@ -460,7 +461,7 @@ def test_broken_expressions():
         void v() {}
         int x = 1 + v();
         """,
-        "Void function 'v' cannot be used as a value",
+        "`v` returns nothing (void), so it cannot be used as a value",
     )
 
     expect_semantic_error(
@@ -470,7 +471,7 @@ def test_broken_expressions():
         int id(int x) { return x; }
         println(id(v()));
         """,
-        "Void function 'v' cannot be used as a value",
+        "`v` returns nothing (void), so it cannot be used as a value",
     )
 
     expect_semantic_error(
@@ -479,7 +480,7 @@ def test_broken_expressions():
         void v() {}
         println(v());
         """,
-        "Void function 'v' cannot be used as a value",
+        "`v` returns nothing (void), so it cannot be used as a value",
     )
 
     expect_semantic_error(
@@ -490,45 +491,45 @@ def test_broken_expressions():
             return v();
         }
         """,
-        "Void function 'v' cannot be used as a value",
+        "`v` returns nothing (void), so it cannot be used as a value",
     )
 
-    expect_semantic_error("logical not on int", "bool b = !5;", "Operator '!' requires BOOL_TYPE")
-    expect_semantic_error("logical not on string", 'bool b = !"hi";', "Operator '!' requires BOOL_TYPE")
-    expect_semantic_error("unary minus on string", 'string s = -"hi";', "Operator '-' requires INT_TYPE or FLOAT_TYPE")
-    expect_semantic_error("unary minus on bool", "bool b = -true;", "Operator '-' requires INT_TYPE or FLOAT_TYPE")
+    expect_semantic_error("logical not on int", "bool b = !5;", "`!` needs a bool")
+    expect_semantic_error("logical not on string", 'bool b = !"hi";', "`!` needs a bool")
+    expect_semantic_error("unary minus on string", 'string s = -"hi";', "`-` needs an int or a float")
+    expect_semantic_error("unary minus on bool", "bool b = -true;", "`-` needs an int or a float")
 
-    expect_semantic_error("string plus int", 'string s = "hi" + 5;', "cannot be applied to STRING_TYPE and INT_TYPE")
-    expect_semantic_error("string minus string", 'string s = "a" - "b";', "cannot be applied to STRING_TYPE and STRING_TYPE")
-    expect_semantic_error("bool plus bool", "bool b = true + false;", "cannot be applied to BOOL_TYPE and BOOL_TYPE")
-    expect_semantic_error("int percent string", 'int x = 5 % "x";', "cannot be applied to INT_TYPE and STRING_TYPE")
+    expect_semantic_error("string plus int", 'string s = "hi" + 5;', "cannot add a string and an int")
+    expect_semantic_error("string minus string", 'string s = "a" - "b";', "cannot subtract a string from a string")
+    expect_semantic_error("bool plus bool", "bool b = true + false;", "cannot add a bool and a bool")
+    expect_semantic_error("int percent string", 'int x = 5 % "x";', "cannot use `%` on an int and a string")
 
-    expect_semantic_error("ordering on strings", 'bool b = "a" < "b";', "requires numeric types")
-    expect_semantic_error("ordering on bools", "bool b = true < false;", "requires numeric types")
-    expect_semantic_error("equality between int and string", 'bool b = 5 == "5";', "cannot compare INT_TYPE and STRING_TYPE")
-    expect_semantic_error("equality between bool and int", "bool b = true != 1;", "cannot compare BOOL_TYPE and INT_TYPE")
-    expect_semantic_error("logical and on ints", "bool b = 1 && 2;", "requires BOOL_TYPE on both sides")
-    expect_semantic_error("logical or on bool and int", "bool b = true || 5;", "requires BOOL_TYPE on both sides")
+    expect_semantic_error("ordering on strings", 'bool b = "a" < "b";', "cannot compare a string and a string with `<`")
+    expect_semantic_error("ordering on bools", "bool b = true < false;", "cannot compare a bool and a bool with `<`")
+    expect_semantic_error("equality between int and string", 'bool b = 5 == "5";', "cannot compare an int with a string using `==`")
+    expect_semantic_error("equality between bool and int", "bool b = true != 1;", "cannot compare a bool with an int using `!=`")
+    expect_semantic_error("logical and on ints", "bool b = 1 && 2;", "needs a bool on both sides")
+    expect_semantic_error("logical or on bool and int", "bool b = true || 5;", "needs a bool on both sides")
 
 
 def test_broken_statements():
-    expect_semantic_error("declaration string to int", 'int x = "hi";', "Cannot assign STRING_TYPE to variable 'x' of type INT_TYPE")
-    expect_semantic_error("declaration float to int", "int x = 3.14;", "Cannot assign FLOAT_TYPE to variable 'x' of type INT_TYPE")
-    expect_semantic_error("declaration int to float", "float f = 5;", "Cannot assign INT_TYPE to variable 'f' of type FLOAT_TYPE")
-    expect_semantic_error("declaration int to bool", "bool b = 1;", "Cannot assign INT_TYPE to variable 'b' of type BOOL_TYPE")
+    expect_semantic_error("declaration string to int", 'int x = "hi";', "`x` is declared as int, but the value is a string")
+    expect_semantic_error("declaration float to int", "int x = 3.14;", "`x` is declared as int, but the value is a float")
+    expect_semantic_error("declaration int to float", "float f = 5;", "`f` is declared as float, but the value is an int")
+    expect_semantic_error("declaration int to bool", "bool b = 1;", "`b` is declared as bool, but the value is an int")
 
-    expect_semantic_error("assignment mismatch", 'int x = 1; x = "hi";', "Cannot assign STRING_TYPE to variable 'x' of type INT_TYPE")
-    expect_semantic_error("compound += float to int", "int x = 1; x += 1.5;", "Operator 'PLUS_EQUALS' cannot assign FLOAT_TYPE to 'x' of type INT_TYPE")
-    expect_semantic_error("compound += on bool", "bool b = true; b += true;", "Operator 'PLUS_EQUALS' cannot assign BOOL_TYPE to 'b' of type BOOL_TYPE")
-    expect_semantic_error("compound -= on string", 'string s = "a"; s -= "b";', "Operator 'MINUS_EQUALS' cannot assign STRING_TYPE to 's' of type STRING_TYPE")
-    expect_semantic_error("compound *= on string", 'string s = "a"; s *= "b";', "Operator 'STAR_EQUALS' cannot assign STRING_TYPE to 's' of type STRING_TYPE")
+    expect_semantic_error("assignment mismatch", 'int x = 1; x = "hi";', "cannot assign a string to `x`, which is an int")
+    expect_semantic_error("compound += float to int", "int x = 1; x += 1.5;", "cannot add a float to `x` with `+=`, because `x` is an int")
+    expect_semantic_error("compound += on bool", "bool b = true; b += true;", "`+=` only works on numbers, but `b` is a bool")
+    expect_semantic_error("compound -= on string", 'string s = "a"; s -= "b";', "`-=` only works on numbers, but `s` is a string")
+    expect_semantic_error("compound *= on string", 'string s = "a"; s *= "b";', "`*=` only works on numbers, but `s` is a string")
 
-    expect_semantic_error("increment on string", 'string s = "a"; s++;', "requires INT_TYPE or FLOAT_TYPE, but 's' is STRING_TYPE")
-    expect_semantic_error("decrement on bool", "bool b = true; b--;", "requires INT_TYPE or FLOAT_TYPE, but 'b' is BOOL_TYPE")
+    expect_semantic_error("increment on string", 'string s = "a"; s++;', "`++` only works on int and float, but `s` is a string")
+    expect_semantic_error("decrement on bool", "bool b = true; b--;", "`--` only works on int and float, but `b` is a bool")
 
-    expect_semantic_error("non-bool if condition", "if (5) {}", "'if' condition must be BOOL_TYPE, but got INT_TYPE")
-    expect_semantic_error("non-bool while condition", "while (1) {}", "'while' condition must be BOOL_TYPE, but got INT_TYPE")
-    expect_semantic_error("non-bool for condition", "for (int i = 0; i; i++) {}", "'for' condition must be BOOL_TYPE, but got INT_TYPE")
+    expect_semantic_error("non-bool if condition", "if (5) {}", "the `if` condition must be a bool, but this is an int")
+    expect_semantic_error("non-bool while condition", "while (1) {}", "the `while` condition must be a bool, but this is an int")
+    expect_semantic_error("non-bool for condition", "for (int i = 0; i; i++) {}", "the `for` condition must be a bool, but this is an int")
 
     expect_semantic_error(
         "return type mismatch string for int",
@@ -537,7 +538,7 @@ def test_broken_statements():
             return "hi";
         }
         """,
-        "Return type mismatch: expected INT_TYPE, but got STRING_TYPE",
+        "`f` returns an int, but this is a string",
     )
 
     expect_semantic_error(
@@ -547,7 +548,7 @@ def test_broken_statements():
             return 5;
         }
         """,
-        "Return type mismatch: expected FLOAT_TYPE, but got INT_TYPE",
+        "`f` returns a float, but this is an int",
     )
 
 
@@ -555,9 +556,9 @@ def test_cli_semantic_errors():
     global passed, failed
 
     broken_cases = [
-        ("CLI rejects declaration type mismatch", 'int x = "hi";\n', "Semantic error: Cannot assign STRING_TYPE"),
-        ("CLI rejects non-bool if condition", "if (5) {}\n", "Semantic error: 'if' condition must be BOOL_TYPE"),
-        ("CLI rejects undefined function call", "missing_fn(1);\n", "Semantic error: Function 'missing_fn' is not defined"),
+        ("CLI rejects declaration type mismatch", 'int x = "hi";\n', "error: mismatched types: `x` is declared as int, but the value is a string"),
+        ("CLI rejects non-bool if condition", "if (5) {}\n", "error: the `if` condition must be a bool"),
+        ("CLI rejects undefined function call", "missing_fn(1);\n", "error: cannot find function `missing_fn`"),
     ]
 
     for name, code, expected_output in broken_cases:
@@ -575,7 +576,7 @@ def test_cli_semantic_errors():
             if (
                 res.returncode == 1
                 and expected_output in res.stdout
-                and "at line" in res.stdout
+                and ":1:" in res.stdout
                 and "Traceback" not in res.stderr
             ):
                 passed += 1

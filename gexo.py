@@ -36,7 +36,7 @@ def check_file(gx_file):
 
 
 BYTECODE_FORMAT = "gxb"
-BYTECODE_VERSION = 4
+BYTECODE_VERSION = 5
 
 
 def build_file(gx_file):
@@ -45,16 +45,39 @@ def build_file(gx_file):
     _, _, bytecode = compile_source(source)
     gxb_file = os.path.splitext(gx_file)[0] + ".gxb"
     with open(gxb_file, "w") as f:
-        json.dump(bytecode_document(bytecode), f, indent=1)
+        json.dump(bytecode_document(bytecode, gx_file), f, indent=1)
     print(f"Built {gxb_file}")
 
 
-def bytecode_document(bytecode):
-    return {
+def build_native_file(gx_file):
+    # A standalone executable: the GVM compiles the bytecode to machine code
+    # and links it with the system's C linker.
+    with open(gx_file, "r") as f:
+        source = f.read()
+    _, _, bytecode = compile_source(source)
+    exe = os.path.splitext(gx_file)[0] + (".exe" if os.name == "nt" else "")
+    if os.path.abspath(exe) == os.path.abspath(gx_file):
+        print(f"GEXO: '{gx_file}' has no .gx extension, so the executable would replace it")
+        sys.exit(1)
+    gvm = require_gvm()
+    sys.stdout.flush()
+    result = subprocess.run([gvm, "--native-out", exe, "-"],
+                            input=json.dumps(bytecode_document(bytecode, gx_file)), text=True)
+    if result.returncode != 0:
+        sys.exit(result.returncode)
+    print(f"Built {exe}")
+
+
+def bytecode_document(bytecode, source=None):
+    # `source`: the .gx file, named in runtime error messages.
+    document = {
         "format": BYTECODE_FORMAT,
         "version": BYTECODE_VERSION,
         "functions": bytecode,
     }
+    if source is not None:
+        document["source"] = source
+    return document
 
 
 def load_bytecode(gxb_file):
@@ -92,23 +115,50 @@ def find_gvm():
     return path if os.path.exists(path) else None
 
 
-def run_file(file):
+def require_gvm():
     gvm = find_gvm()
     if gvm is None:
         manifest = os.path.join(ROOT, "gvm", "Cargo.toml")
         print("GEXO: the GVM is not built yet. Build it with:")
         print(f"      cargo build --release --manifest-path {manifest}")
         sys.exit(1)
+    return gvm
+
+
+def run_file(file):
+    # The GVM reports a runtime error as one JSON line on stderr, shown here
+    # with the source line (see compiler/diagnostics.py).
+    gvm = require_gvm()
+    sys.stdout.flush()
     if file.endswith(".gxb"):
         if not os.path.exists(file):
             raise FileNotFoundError(file)
-        result = subprocess.run([gvm, file])
+        result = subprocess.run([gvm, "--json-errors", file], stderr=subprocess.PIPE, text=True)
     else:
         with open(file, "r") as f:
             source = f.read()
         _, _, bytecode = compile_source(source)
-        sys.stdout.flush()
-        result = subprocess.run([gvm, "-"], input=json.dumps(bytecode_document(bytecode)), text=True)
+        result = subprocess.run([gvm, "--json-errors", "-"], stderr=subprocess.PIPE, text=True,
+                                input=json.dumps(bytecode_document(bytecode, file)))
+    error = None
+    for line in result.stderr.splitlines(keepends=True):
+        try:
+            info = json.loads(line)
+        except ValueError:
+            info = None
+        if isinstance(info, dict) and "error" in info:
+            error = info
+        else:
+            sys.stderr.write(line)
+    if error is not None:
+        from compiler.diagnostics import format_runtime_error
+
+        source_path = None
+        if file.endswith(".gxb") and error.get("file"):
+            # A .gxb names its source as it was given when it was built.
+            near = os.path.join(os.path.dirname(file), os.path.basename(error["file"]))
+            source_path = error["file"] if os.path.exists(error["file"]) else near
+        print(format_runtime_error(error, source_path))
     if result.returncode != 0:
         sys.exit(result.returncode)
 
@@ -130,15 +180,26 @@ def main(argv):
         sys.exit(1)
 
     command = argv[1]
-    if command in ("help", "-h", "--help", "version", "--version", "update", "upgrade"):
+    if command in ("help", "-h", "--help", "version", "--version", "update", "upgrade",
+                   "get", "coffee", "--origin"):
         gexo_tools = _load_tools()
         if command in ("help", "-h", "--help"):
             gexo_tools.print_help()
         elif command in ("version", "--version"):
             gexo_tools.print_version()
+        elif command == "get":
+            sys.exit(gexo_tools.run_get(argv[2:]))
+        elif command == "coffee":
+            gexo_tools.print_coffee()
+        elif command == "--origin":
+            gexo_tools.print_origin()
         else:
             sys.exit(gexo_tools.run_update(argv[2:]))
         return
+    native = False
+    if command == "build" and "--native" in argv[2:]:
+        native = True
+        argv = [a for a in argv if a != "--native"]
     if command in ("check", "build", "run"):
         if len(argv) < 3:
             print(f"GEXO: no file to {command} given")
@@ -152,6 +213,8 @@ def main(argv):
     try:
         if command == "run":
             run_file(gx_file)
+        elif command == "build" and native:
+            build_native_file(gx_file)
         elif command == "build":
             build_file(gx_file)
         else:
@@ -159,11 +222,10 @@ def main(argv):
     except FileNotFoundError:
         print(f"GEXO: file '{gx_file}' not found")
         sys.exit(1)
-    except SyntaxError as error:
-        print(f"Syntax error: {error}")
-        sys.exit(1)
-    except SemanticError as error:
-        print(f"Semantic error: {error}")
+    except (SyntaxError, SemanticError) as error:
+        from compiler.diagnostics import format_error
+
+        print(format_error(error, gx_file))
         sys.exit(1)
     except GVMError as error:
         print(f"Runtime error: {error}")

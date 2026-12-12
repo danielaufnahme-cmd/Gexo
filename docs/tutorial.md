@@ -54,7 +54,19 @@ println("this is never reached");
 ```
 
 ```text
-Semantic error: Cannot assign STRING_TYPE to variable 'age' of type INT_TYPE at line 2, column 1
+error: mismatched types: cannot assign a string to `age`, which is an int
+ --> prog.gx:2:7
+  |
+2 | age = "fourteen";
+  |       ^^^^^^^^^^ this is a string
+  |
+note: `age` is declared as int here
+ --> prog.gx:1:5
+  |
+1 | int age = 14;
+  |     ---
+  |
+help: use an int value, for example `age = 5;`
 ```
 
 ## 3. Calculating
@@ -236,7 +248,13 @@ println(secret);
 ```
 
 ```text
-Semantic error: Variable 'secret' does not exist at line 7, column 9
+error: cannot find variable `secret` in this scope
+ --> prog.gx:7:9
+  |
+7 | println(secret);
+  |         ^^^^^^ not found
+  |
+help: declare it first, for example `int secret = 0;`
 ```
 
 Variables declared outside every function can be used by functions defined after them. A `global` variable can be declared anywhere and lives for the whole program.
@@ -319,7 +337,19 @@ for (int i = 0; i < 3; i++) {
 ```
 
 ```text
-Semantic error: Operator 'PLUS_EQUALS' cannot assign FLOAT_TYPE to 'total' of type INT_TYPE at line 3, column 5
+error: mismatched types: cannot add a float to `total` with `+=`, because `total` is an int
+ --> prog.gx:3:14
+  |
+3 |     total += 1.5;
+  |              ^^^ this is a float
+  |
+note: `total` is declared as int here
+ --> prog.gx:1:5
+  |
+1 | int total = 0;
+  |     -----
+  |
+help: write `1`; Gexo does not turn floats into ints automatically
 ```
 
 Fix it by using a matching type:

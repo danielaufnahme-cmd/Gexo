@@ -2,11 +2,14 @@
 
 Install Gexo, write your first program, and learn the three commands: `check`, `build` and `run`.
 
+Try Gexo in your browser: https://getgexo.dev/playground/ (in progress).
+
 ## Requirements
 
 - [Git](https://git-scm.com/downloads)
 - [Python](https://www.python.org/downloads/) 3.9 or newer, for the compiler
 - [Rust](https://rustup.rs), to build the GVM (the virtual machine)
+- Only for `gexo build --native`: a C linker, the same one Rust needs (see [Build it](#build-it))
 
 Gexo has no other dependencies. The compiler is written in Python. The GVM is written in Rust, and the setup below builds it for you.
 
@@ -52,10 +55,16 @@ Usage: gexo <command> [file]
 Commands:
   check <file.gx>      lex, parse and type-check a program (nothing runs)
   build <file.gx>      compile to bytecode and write file.gxb
-  run <file.gx>        compile and run a program
+  build --native <file.gx>
+                       compile to a standalone executable (needs a C linker)
+  run <file.gx>        compile and run a program (as machine code when it can)
   run <file.gxb>       run saved bytecode
   update               update to the newest release (alias: upgrade)
-  update --beta        update to the newest development version
+  update --beta        ... to the newest beta or release
+  update --alpha       ... to the newest published version of any kind
+  update --newest      ... to the newest code on GitHub, even unpublished
+  get <version>        switch to exactly that version, e.g. gexo get 0.0.15
+  get --list           show all versions you can get
   version              show version, channel, commit and install folder
   help                 show this help
 
@@ -81,13 +90,16 @@ To update to the newest release:
 gexo update
 ```
 
-To try the newest development version instead (may be unstable):
+Gexo is in alpha right now, so there is no release yet. Use one of these instead:
 
 ```sh
-gexo update --beta
+gexo update --alpha       # the newest published version
+gexo update --newest      # the newest code, even unpublished (may be unstable)
+gexo get 0.0.1            # exactly this version, also to go back
+gexo get --list           # every version you can get
 ```
 
-`gexo version` shows which one you have. The update also rebuilds the VM, so Rust must be installed. It refuses to run, and changes nothing, if your clone has uncommitted changes or local commits that are not on GitHub. See [Command line](cli.md#update).
+`gexo version` shows which one you have. Versions are explained in [Command line](cli.md#versions). The update also rebuilds the VM, so Rust must be installed. It refuses to run, and changes nothing, if your clone has uncommitted changes or local commits that are not on GitHub. See [Command line](cli.md#update-and-get).
 
 To remove Gexo, delete the `.gexo` folder in your home folder:
 
@@ -155,6 +167,20 @@ gexo run hello.gxb
 Hello, Gexo!
 ```
 
+Or build a standalone executable, which runs without Gexo:
+
+```sh
+gexo build --native hello.gx
+./hello
+```
+
+```text
+Built hello
+Hello, Gexo!
+```
+
+On Windows the file is `hello.exe`; run it with `.\hello.exe`. This needs a C linker, the same one Rust already needs: on macOS it comes with the Xcode Command Line Tools (`xcode-select --install`), on Windows with the Visual Studio Build Tools (the Rust installer offers them), and on Linux with `gcc` or `clang` (`sudo apt install gcc`, `sudo pacman -S gcc`). If you installed Rust, you most likely have it already.
+
 ## A slightly bigger program
 
 ```java
@@ -180,7 +206,13 @@ int x = "hello";
 ```
 
 ```text
-Semantic error: Cannot assign STRING_TYPE to variable 'x' of type INT_TYPE at line 1, column 1
+error: mismatched types: `x` is declared as int, but the value is a string
+ --> prog.gx:1:9
+  |
+1 | int x = "hello";
+  |         ^^^^^^^ this is a string
+  |
+help: use an int value, for example `int x = 5;`
 ```
 
 ## Where next

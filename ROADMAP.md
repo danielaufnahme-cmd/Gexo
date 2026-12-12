@@ -4,6 +4,64 @@ This roadmap describes the planned development of Gexo.
 
 The roadmap may change as the language develops.
 
+## Release Plan
+
+Gexo is mainly a backend language: fast, statically typed, and able to use libraries from other languages. A UI library for desktop apps comes later.
+
+Versions: `0.0.x` is alpha, `0.x` is beta and `1.x` and up is release (each number 0 to 99). The current version is `0.0.1` (alpha).
+
+### Done so far
+
+* [x] Lexer, parser, AST, semantic analysis and type checking
+* [x] Compiler with an optimizer: constant folding, inlining of small functions, dead-code removal
+* [x] The GVM in Rust, a typed register machine with a load-time verifier (bytecode version 5)
+* [x] Machine code with a Cranelift JIT, falling back to a fast interpreter and then a checked one (`GVM_MODE`)
+* [x] Native executables: `gexo build --native`
+* [x] Rust/Elm-style compile errors, and runtime errors with file, line, column, source line, help and call stack
+* [x] Versions, `gexo update`, `gexo get` and the release rules (`0.0.x` alpha, `0.x` beta, `1.x` release)
+* [x] The GVM as a library that builds for WebAssembly
+* [x] Hidden extras: `import gexo.zen;`, `gexo coffee`, `gexo --origin`
+* [ ] Online playground at https://getgexo.dev/playground/ (in progress)
+
+### Alpha (now, `0.0.x`)
+
+In this order:
+
+* [ ] `break` and `continue`
+* [ ] Arrays (with a garbage collector in the GVM for them)
+* [ ] Small standard library: strings, math, files
+* [ ] Gexo modules (`import math;`)
+* [ ] First Python imports (`import py.math;`)
+* [ ] `const` and `char`
+* [ ] Classes / objects
+
+### Beta
+
+* [ ] Concurrency: lightweight tasks (`spawn handle(request);`) and channels, built into the GVM. Done before the HTTP server, so the server does not need a rewrite.
+* [ ] HTTP server (`import http;`)
+* [ ] JSON (`import json;`)
+* [ ] Databases as normal Gexo imports (`import db;`): SQLite first, then Postgres
+* [ ] Package manager: `gexo add <name>`, one `gexo.toml` per project
+* [ ] C imports
+
+### Release (1.0)
+
+* [ ] Stable syntax and standard library
+* [ ] UI library for desktop apps (built on a Rust toolkit such as egui)
+* [ ] Rust imports
+* [ ] JavaScript imports
+* [ ] Clear error messages and editor support
+
+### Easter eggs
+
+Three small hidden extras. Each one runs only when someone asks for it on purpose, only prints text, and stays out of the compiler and the GVM core.
+
+* [x] Reserve the `gexo.` name for official modules (the compiler already reserves it); later the package manager refuses to publish any package whose name starts with `gexo.`, so nothing can clash with them
+* [x] `import gexo.zen;` prints the Zen of Gexo, a few short principles of the language
+* [x] `gexo coffee` prints an ASCII coffee cup and a reminder to take a break
+* [x] `gexo --origin` tells how Gexo started, as Geonex in 2026, and how it got its name
+* [x] A test for each one, to prove it works and that normal programs are not affected
+
 ## Phase 1 — Lexer
 
 * [x] Create lexer
@@ -103,8 +161,13 @@ The roadmap may change as the language develops.
 ## Phase 5 — Execution
 
 * [x] Decide final execution architecture
+* [x] GVM in Rust (typed register machine, bytecode version 5, load-time verifier)
+* [x] Optimizer in the compiler (constant folding, inlining, dead code)
+* [x] Machine code with a Cranelift JIT, interpreter fallbacks
+* [x] Standalone executables (`gexo build --native`)
+* [x] Runtime errors with file, line, column, help and call stack
 * [x] Design Gexo runtime
-* [ ] Design memory management
+* [ ] Design memory management (strings are freed automatically; a garbage collector comes with arrays and classes)
 * [x] Implement runtime values
 * [x] Implement execution of expressions
 * [x] Implement execution of statements
@@ -126,9 +189,11 @@ The roadmap may change as the language develops.
 
 ## Phase 7 — Tooling
 
-* [ ] Gexo command-line interface
+* [x] Gexo command-line interface (`check`, `build`, `build --native`, `run`, `update`, `get`, `version`, `help`)
+* [x] Versions and updating (`gexo update`, `gexo get`)
 * [ ] Gexo formatter
-* [ ] Better error messages
+* [x] Better error messages (Rust/Elm style, with carets and help)
+* [ ] Online playground (in progress)
 * [ ] Project/package system
 * [ ] Documentation tooling
 * [ ] Testing framework
@@ -137,9 +202,9 @@ The roadmap may change as the language develops.
 
 ## Phase 8 — Cross-Platform Support
 
-* [ ] Linux
-* [ ] macOS
-* [ ] Windows
+* [x] Linux
+* [ ] macOS (install script exists)
+* [ ] Windows (install script exists)
 
 ## Phase 9 — Self-Hosting
 

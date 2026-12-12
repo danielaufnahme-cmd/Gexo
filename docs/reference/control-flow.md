@@ -34,7 +34,13 @@ if (x) {
 ```
 
 ```text
-Semantic error: 'if' condition must be BOOL_TYPE, but got INT_TYPE at line 2, column 1
+error: the `if` condition must be a bool, but this is an int
+ --> prog.gx:2:5
+  |
+2 | if (x) {
+  |     ^ this is an int
+  |
+help: compare it to get a bool, for example `if (x != 0)`
 ```
 
 Write the comparison explicitly: `if (x != 0)`.
@@ -46,7 +52,13 @@ if (true) println("x");
 ```
 
 ```text
-Syntax error: Expected LBRACE, but got PRINTLN at line 1, column 11
+error: expected `{` to start the body of this `if`, found `println`
+ --> prog.gx:1:11
+  |
+1 | if (true) println("x");
+  |           ^^^^^^^ expected `{` before this
+  |
+help: Gexo always puts a body in braces: `if (x > 0) { ... }`
 ```
 
 ## while
@@ -103,7 +115,19 @@ println(i);
 ```
 
 ```text
-Semantic error: Variable 'i' does not exist at line 4, column 9
+error: cannot find variable `i` in this scope
+ --> prog.gx:4:9
+  |
+4 | println(i);
+  |         ^ not found
+  |
+note: `i` was declared here, inside a block that has already ended
+ --> prog.gx:1:10
+  |
+1 | for (int i = 0; i < 2; i++) {
+  |          -
+  |
+help: declare `i` before that block (outside its `{ }`) to use it here
 ```
 
 You can step by other amounts, or count down:

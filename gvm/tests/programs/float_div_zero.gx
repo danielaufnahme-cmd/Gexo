@@ -1,0 +1,1 @@
+float f(float x, float y) { return x / y; } println(f(1.0, 4.0)); println(f(1.0, 0.0));

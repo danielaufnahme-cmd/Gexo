@@ -39,19 +39,27 @@ It also lists every function and global variable with its type. That is useful w
 
 ## Reading an error
 
-Every error starts with its kind, then the problem, then where it is:
+Errors look like the ones of Rust and Elm. Each starts with `error:` and the problem, then the place (`file:line:column`), the source line with `^` under the mistake, and often a `note:` and a `help:`:
 
 ```text
-Syntax error: Expected SEMICOLON, but got RBRACE at line 4, column 1
+error: missing `;` at the end of the statement
+ --> prog.gx:3:15
+  |
+3 |     total += i
+  |               ^ add `;` here
+  |
+help: every statement in Gexo ends with `;`
 ```
 
-There are three kinds:
+There are three kinds. All use the same shape:
 
 | Kind | When | What to look for |
 |---|---|---|
-| `Syntax error` | the code is not valid Gexo | a missing `;`, `)` or `}` |
-| `Semantic error` | the code is valid, but breaks a rule | a typo in a name, a wrong type, a missing `return` |
-| `Runtime error` | the program was running | dividing by zero, endless recursion |
+| syntax error | the code is not valid Gexo | a missing `;`, `)` or `}` |
+| semantic error | the code is valid, but breaks a rule | a typo in a name, a wrong type, a missing `return` |
+| runtime error | the program was running | dividing by zero, integer overflow, endless recursion |
+
+Syntax and semantic errors are found before anything runs. All of them are listed in [Errors](reference/errors.md).
 
 ### Syntax errors
 
@@ -63,10 +71,16 @@ for (int i = 1; i <= 4; i++) {
 ```
 
 ```text
-Syntax error: Expected SEMICOLON, but got RBRACE at line 4, column 1
+error: missing `;` at the end of the statement
+ --> prog.gx:3:15
+  |
+3 |     total += i
+  |               ^ add `;` here
+  |
+help: every statement in Gexo ends with `;`
 ```
 
-The error points at line 4, but the mistake is the missing `;` at the end of line 3. A syntax error is reported where the compiler noticed something was wrong, which is often just after the real mistake. Look at the line before it too.
+The caret points right after the last token of the statement, where the `;` belongs. For other mistakes, such as a missing `}` or `)`, the error is reported where the compiler noticed something was wrong, which can be just after the real mistake. Look at the line before it too, and at the `note:` lines, which point at the `(` or `{` that was never closed.
 
 ### Semantic errors
 
@@ -76,10 +90,16 @@ totl = 5;
 ```
 
 ```text
-Semantic error: Variable 'totl' does not exist at line 2, column 1
+error: cannot find variable `totl` in this scope
+ --> prog.gx:2:1
+  |
+2 | totl = 5;
+  | ^^^^ not found
+  |
+help: did you mean `total`?
 ```
 
-"Does not exist" almost always means a typo, or a variable used outside the block it was declared in. See [Globals and scope](reference/globals-and-scope.md).
+"Cannot find variable" almost always means a typo, or a variable used outside the block it was declared in. See [Globals and scope](reference/globals-and-scope.md).
 
 ### Runtime errors
 
@@ -89,13 +109,37 @@ println(10 / count);
 ```
 
 ```text
-Runtime error: Division by zero
+error: division by zero
+ --> prog.gx:2:14
+  |
+2 | println(10 / count);
+  |              ^^^^^ this is 0
+  |
+help: check that `count` is not 0 before dividing
 ```
 
-> [!NOTE]
-> Runtime errors do not show a line number yet. Use `println` to find where the program stops (see below).
+A runtime error shows the line and underlines the mistake, like a compile error. Output the program printed before the error is kept. When the error happens inside a function, `note: called from ...` lines list the calls that led there, so you can see which call passed the bad value:
 
-All error messages are listed in [Errors](reference/errors.md).
+```java
+int average(int total, int count) {
+    return total / count;
+}
+
+println(average(10, 0));
+```
+
+```text
+error: division by zero
+ --> prog.gx:2:20
+  |
+2 |     return total / count;
+  |                    ^^^^^ this is 0
+  |
+help: check that `count` is not 0 before dividing
+note: called from `main` at prog.gx:5:9
+```
+
+If the source file is not there any more (for example when you run a `.gxb` file you moved), or when the program is an executable from `gexo build --native`, the error is one line with its place: `Runtime error: division by zero at prog.gx:2:20`.
 
 ## Debugging with println
 
@@ -182,14 +226,12 @@ println(x);
 ```text
 <main>():
   registers: 2 (r0=x)
-    0: (LOAD_CONST, (0, 0))
-    1: (LOAD_CONST, (1, 2))
-    2: (ADD_INT_K, (0, 1, 3))
-    3: (PRINTLN, 0)
-    4: (HALT)
+    0: (LOAD_CONST, (0, 5))
+    1: (PRINTLN, 0)
+    2: (HALT)
 ```
 
-The GVM is a register machine: `r0` is the variable `x`, `r1` is a temporary. The first line sets the global `x` to its default value before the program starts. `ADD_INT_K 0, 1, 3` means "r0 = r1 + 3, as whole numbers". See [Gexo bytecode](language/bytecode.md) for every instruction.
+The GVM is a register machine: `r0` is the variable `x`. The compiler works out `2 + 3` itself, so `LOAD_CONST 0, 5` just means "r0 = 5". See [Gexo bytecode](language/bytecode.md) for every instruction, and its section 4.10 for what the compiler optimizes.
 
 Each stage of the compiler can also be run on its own to see its output. See [Running one stage alone](cli.md#running-one-stage-alone).
 

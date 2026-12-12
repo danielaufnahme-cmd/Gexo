@@ -39,7 +39,19 @@ println(add(1, "2"));
 ```
 
 ```text
-Semantic error: Function 'add' expects 2 argument(s), but got 1 at line 4, column 9
+error: `add` expects 2 arguments, but 1 was given
+ --> prog.gx:4:9
+  |
+4 | println(add(1));
+  |         ^^^^^^ 1 given here
+  |
+note: `add` is defined here
+ --> prog.gx:1:1
+  |
+1 | int add(int a, int b) {
+  | ---------------------
+  |
+help: call it like `add(a, b)`
 ```
 
 ```java
@@ -50,7 +62,19 @@ println(half(5));
 ```
 
 ```text
-Semantic error: Function 'half' expects FLOAT_TYPE, but got INT_TYPE at line 4, column 14
+error: mismatched types: `half` expects a float for `x`, but got an int
+ --> prog.gx:4:14
+  |
+4 | println(half(5));
+  |              ^ this is an int
+  |
+note: parameter `x` is declared as float here
+ --> prog.gx:1:18
+  |
+1 | float half(float x) {
+  |                  -
+  |
+help: write `5.0` to make it a float
 ```
 
 An `int` is not accepted where a `float` is expected. Pass `5.0`.
@@ -84,7 +108,19 @@ int x = nothing();
 ```
 
 ```text
-Semantic error: Void function 'nothing' cannot be used as a value at line 3, column 9
+error: `nothing` returns nothing (void), so it cannot be used as a value
+ --> prog.gx:3:9
+  |
+3 | int x = nothing();
+  |         ^^^^^^^^^ this call has no value
+  |
+note: `nothing` is defined here
+ --> prog.gx:1:1
+  |
+1 | void nothing() {
+  | --------------
+  |
+help: call it as a statement on its own line: `nothing();`, or give the function a return type
 ```
 
 ```java
@@ -94,7 +130,19 @@ void f() {
 ```
 
 ```text
-Semantic error: A void function cannot return a value at line 2, column 5
+error: `f` returns nothing (void), so `return` cannot give a value
+ --> prog.gx:2:12
+  |
+2 |     return 1;
+  |            ^ remove this value
+  |
+note: `f` is defined here
+ --> prog.gx:1:1
+  |
+1 | void f() {
+  | --------
+  |
+help: write `return;`, or change the return type of `f` to int
 ```
 
 ## Returning values
@@ -129,7 +177,25 @@ int bad(int n) {
 ```
 
 ```text
-Semantic error: Function 'bad' must return a value on all paths at line 1, column 1
+error: function `bad` must return a value on all paths
+ --> prog.gx:1:5
+  |
+1 | int bad(int n) {
+  |     ^^^ must return an int
+  |
+note: returns only when this condition is true
+ --> prog.gx:2:9
+  |
+2 |     if (n > 0) {
+  |         -----
+  |
+note: the function can reach its end here without a `return`
+ --> prog.gx:5:1
+  |
+5 | }
+  | -
+  |
+help: this `if` has no `else`, so the function can get past it without returning; add a `return` after it, or an `else` that returns
 ```
 
 An `if` with `else` where both branches return counts as returning on all paths. A `while` loop does not, even `while (true)`, so put a `return` after the loop.
@@ -143,7 +209,19 @@ float f() {
 ```
 
 ```text
-Semantic error: Return type mismatch: expected FLOAT_TYPE, but got INT_TYPE at line 2, column 5
+error: mismatched types: `f` returns a float, but this is an int
+ --> prog.gx:2:12
+  |
+2 |     return 1;
+  |            ^ this is an int
+  |
+note: the return type is set here
+ --> prog.gx:1:1
+  |
+1 | float f() {
+  | ---------
+  |
+help: write `1.0` to make it a float
 ```
 
 ## Order of definition
@@ -200,7 +278,15 @@ println(forever(0));
 ```
 
 ```text
-Runtime error: Maximum call depth exceeded
+error: maximum call depth exceeded
+ --> prog.gx:2:12
+  |
+2 |     return forever(n + 1);
+  |            ^^^^^^^^^^^^^^ this call is one too many
+  |
+help: a function keeps calling itself; check the stop condition of `forever`
+note: called from `forever` at prog.gx:2:12 (998 times)
+note: called from `main` at prog.gx:4:9
 ```
 
 ## Restrictions
@@ -218,7 +304,19 @@ void outer() {
 ```
 
 ```text
-Semantic error: Nested functions are not allowed at line 2, column 5
+error: functions cannot be defined inside other functions
+ --> prog.gx:2:10
+  |
+2 |     void inner() {
+  |          ^^^^^ nested function
+  |
+note: inside `outer`, defined here
+ --> prog.gx:1:6
+  |
+1 | void outer() {
+  |      -----
+  |
+help: move `inner` out of `outer`, to the top level of the file
 ```
 
 ## Top-level code

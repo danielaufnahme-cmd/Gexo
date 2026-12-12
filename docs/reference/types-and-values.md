@@ -42,7 +42,7 @@ println(-7 % 2);
 ```
 
 > [!NOTE]
-> An `int` is 64 bits: from `-9223372036854775808` to `9223372036854775807`. Going past that, for example `9223372036854775807 + 1`, stops the program with `Runtime error: Integer overflow`.
+> An `int` is 64 bits: from `-9223372036854775808` to `9223372036854775807`. Going past that, for example `9223372036854775807 + 1`, stops the program with the runtime error `integer overflow`.
 
 ## float
 
@@ -93,7 +93,13 @@ string s = "no closing quote;
 ```
 
 ```text
-Syntax error: Unterminated string starting at line 1, column 12
+error: unterminated string
+ --> prog.gx:1:12
+  |
+1 | string s = "no closing quote;
+  |            ^^^^^^^^^^^^^^^^^^ this string has no closing `"`
+  |
+help: add a closing `"` before the end of the line (a string cannot span several lines)
 ```
 
 Strings can be joined with `+` and compared with `==` and `!=`. See [Operators](operators.md).
@@ -122,7 +128,13 @@ float y = 2;
 ```
 
 ```text
-Semantic error: Cannot assign INT_TYPE to variable 'y' of type FLOAT_TYPE at line 1, column 1
+error: mismatched types: `y` is declared as float, but the value is an int
+ --> prog.gx:1:11
+  |
+1 | float y = 2;
+  |           ^ this is an int
+  |
+help: write `2.0` to make it a float
 ```
 
 Write `2.0` instead:

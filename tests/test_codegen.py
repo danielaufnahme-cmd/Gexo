@@ -20,7 +20,7 @@ def compile_source(source):
     program = parser.parse_program()
     analyzer = SemanticAnalyzer()
     analyzer.analyze(program)
-    gen = CodeGenerator()
+    gen = CodeGenerator(optimize=False)
     return gen.generate(program)
 
 
@@ -242,7 +242,7 @@ def test_registers_cover_every_instruction():
 
 def test_big_int_literal_is_an_error_instruction():
     code = compile_source("int x = 9223372036854775808;")["<main>"]["code"]
-    assert ("ERROR", "Integer overflow (the number is too big for an int)") in code
+    assert ("ERROR", "integer overflow") in code
     code = compile_source("int x = -9223372036854775808;")["<main>"]["code"]
     assert ("LOAD_CONST", [0, -9223372036854775808]) in code
 
@@ -298,6 +298,141 @@ def test_emit_println_empty():
     assert ("PRINTLN_EMPTY", None) in code
 
 
+# ---- the optimizer (CodeGenerator(optimize=True), the default) ----
+
+def compile_optimized(source):
+    program = Parser(lex(source)).parse_program()
+    SemanticAnalyzer().analyze(program)
+    return CodeGenerator().generate(program)
+
+
+def jump_targets(code):
+    targets = []
+    for op, arg in code:
+        if op == "JUMP":
+            targets.append(arg)
+        elif op.startswith(("JUMP_IF_", "INC_JUMP", "DEC_JUMP")):
+            targets.append(arg[-1])
+    return targets
+
+
+def test_void_function_falls_off_end_after_if():
+    # The if jumps to the end: there must be a RETURN there (was a bug:
+    # "Instruction pointer out of range").
+    fn = compile_source("void f(int x) { if (x > 0) { return; } }")["f"]
+    assert fn["code"][-1] == ("RETURN", None)
+    assert all(t < len(fn["code"]) for t in jump_targets(fn["code"]))
+
+
+def test_constants_are_folded():
+    code = compile_optimized("println(2 * 3 + 4 - 10 / 3 % 2); println(0.1 + 0.2); println(\"ab\" + \"c\");")["<main>"]["code"]
+    assert ("LOAD_CONST", [0, 9]) in code
+    assert ("LOAD_CONST", [0, 0.30000000000000004]) in code
+    assert ("LOAD_CONST", [0, "abc"]) in code
+    assert not any(op.startswith(("ADD", "MUL", "SUB", "DIV", "MOD", "CONCAT")) for op, _ in code)
+
+
+def test_overflow_and_division_by_zero_are_not_folded():
+    code = compile_optimized("println(4611686018427387904 * 2); println(7 / 0); println(-9223372036854775807 - 2);")["<main>"]["code"]
+    ops = [op for op, _ in code]
+    # Left for the GVM, which stops with the error at that point.
+    assert "MUL_INT_K" in ops and "DIV_INT_K" in ops and "SUB_INT_K" in ops
+
+
+def test_known_operand_uses_constant_instruction():
+    code = compile_optimized("int f(int x) { int three = 3; return x * three + three; }")["f"]["code"]
+    assert [op for op, _ in code] == ["MUL_INT_K", "ADD_INT_K", "RETURN"]
+
+
+def test_code_after_return_is_removed():
+    fn = compile_optimized("int f(int x) { if (x > 0) { return 1; } else { return 2; } println(x); }")["f"]
+    ops = [op for op, _ in fn["code"]]
+    assert "PRINTLN" not in ops and "JUMP" not in ops
+
+
+def test_jumps_go_straight_to_the_end():
+    code = compile_optimized(
+        "void f(int x) { if (x > 0) { if (x > 5) { println(1); } else { println(2); } } else { println(3); } }"
+    )["f"]["code"]
+    for target in jump_targets(code):
+        assert target >= len(code) or code[target][0] != "JUMP", code
+
+
+def test_small_function_is_inlined():
+    bc = compile_optimized("int sq(int x) { return x * x; } int g(int y) { return sq(y) + 1; } println(g(3));")
+    assert not any(op == "CALL" for op, _ in bc["g"]["code"])
+    # g itself is then small and makes no calls, so <main> gets it too, and
+    # with known arguments everything is folded.
+    assert [op for op, _ in bc["<main>"]["code"]] == ["LOAD_CONST", "PRINTLN", "HALT"]
+    assert bc["<main>"]["code"][0][1][1] == 10
+
+
+def test_line_table_points_at_failing_code():
+    source = "int f(int a, int b) {\n    return a / b;\n}\nint n = 0;\nprintln(f(1, n));\n"
+    bc = compile_source(source)
+    assert bc["f"]["lines"] == [[0, 2, 12, 5, {"zero": [2, 16, 1, "b"]}]], bc["f"]["lines"]
+    main = bc["<main>"]
+    calls = [pc for pc, (op, _) in enumerate(main["code"]) if op == "CALL"]
+    assert [entry[:4] for entry in main["lines"]] == [[calls[0], 5, 9, 7]], main["lines"]
+    # Only instructions that can fail are in the table.
+    lines = {entry[0] for entry in main["lines"]}
+    assert all(main["code"][pc][0] in ("CALL",) for pc in lines)
+
+
+def test_line_table_survives_inlining():
+    source = "int f(int a, int b) {\n    return a / b;\n}\nint n = 0;\nprintln(f(1, n));\n"
+    main = compile_optimized(source)["<main>"]
+    divisions = [pc for pc, (op, _) in enumerate(main["code"]) if op.startswith("DIV")]
+    assert len(divisions) == 1, main["code"]
+    entry = [e for e in main["lines"] if e[0] == divisions[0]][0]
+    # The division's own place, and the call it was inlined through.
+    assert entry == [divisions[0], 2, 12, 5, {"zero": [2, 16, 1, "b"], "inlined": [["<main>", 5, 9, 7]]}], entry
+
+
+def test_line_table_for_updates_and_literals():
+    bc = compile_optimized("int s = 0;\nfor (int i = 0; i < 9; i++) {\n    s += i;\n    s++;\n}\nint x = 9223372036854775808;\n")
+    places = sorted(tuple(e[1:4]) for e in bc["<main>"]["lines"])
+    assert places == [(2, 24, 3), (3, 5, 7), (4, 5, 3), (6, 9, 19)], places
+
+
+def test_import_zen_prints_once():
+    bc = compile_source("import gexo.zen;\nprintln(1);\nimport gexo.zen;\n")
+    code = bc["<main>"]["code"]
+    texts = [arg[1] for op, arg in code if op == "LOAD_CONST" and isinstance(arg[1], str)]
+    assert len(texts) == 1 and texts[0].startswith("The Zen of Gexo\n\nTypes are decided once.\n")
+    assert texts[0].endswith("Every program starts with hello.\n")
+    assert [op for op, _ in code].count("PRINT") == 1
+
+
+def test_recursion_is_not_inlined():
+    bc = compile_optimized("int f(int n) { if (n < 1) { return 0; } return f(n - 1) + 1; } println(f(5));")
+    assert any(op == "CALL" for op, _ in bc["f"]["code"])
+    assert any(op == "CALL" for op, _ in bc["<main>"]["code"])
+
+
+def test_no_inlining_into_recursive_function():
+    # rec can be any depth deep, so its call to show may be the one that
+    # goes past the limit: it must stay a call.
+    bc = compile_optimized("void show(int n) { println(n); } void rec(int n) { show(n); rec(n + 1); } rec(0);")
+    assert ("CALL", ["show", 1, 1, None]) in bc["rec"]["code"]
+
+
+def test_inlined_global_access_in_main_uses_registers():
+    bc = compile_optimized("int g = 1; void bump() { g = g + 1; } bump(); println(g);")
+    ops = [op for op, _ in bc["<main>"]["code"]]
+    assert "CALL" not in ops and "GET_GLOBAL" not in ops and "SET_GLOBAL" not in ops
+
+
+def test_optimized_registers_cover_every_instruction():
+    for path in ("examples/hello.gx", "examples/stress_test.gx"):
+        with open(os.path.join(ROOT_DIR, path)) as f:
+            bc = compile_optimized(f.read())
+        for name, fn in bc.items():
+            for r in registers_used(fn):
+                assert r is None or r < fn["registers"], (name, r)
+            assert all(t <= len(fn["code"]) for t in jump_targets(fn["code"])), name
+
+
 if __name__ == "__main__":
     check("2 + 3 generates LOAD_CONST then ADD_INT_K", test_arithmetic)
     check("typed instructions for int, float, string, bool", test_typed_instructions)
@@ -315,6 +450,21 @@ if __name__ == "__main__":
     check("examples/stress_test.gx generates", test_stress_gx_generates)
     check("factorial has expected shape", test_factorial_shape)
     check("println() emits PRINTLN_EMPTY", test_emit_println_empty)
+    check("void function gets a RETURN at the end after an if", test_void_function_falls_off_end_after_if)
+    check("optimizer: constants are folded", test_constants_are_folded)
+    check("optimizer: overflow and division by zero stay for the GVM", test_overflow_and_division_by_zero_are_not_folded)
+    check("optimizer: a known operand gives a _K instruction", test_known_operand_uses_constant_instruction)
+    check("optimizer: code after return is removed", test_code_after_return_is_removed)
+    check("optimizer: no jumps to jumps", test_jumps_go_straight_to_the_end)
+    check("optimizer: small functions are inlined", test_small_function_is_inlined)
+    check("line table points at failing code", test_line_table_points_at_failing_code)
+    check("line table survives inlining", test_line_table_survives_inlining)
+    check("line table for updates and literals", test_line_table_for_updates_and_literals)
+    check("import gexo.zen prints once", test_import_zen_prints_once)
+    check("optimizer: recursion is not inlined", test_recursion_is_not_inlined)
+    check("optimizer: nothing is inlined into recursive functions", test_no_inlining_into_recursive_function)
+    check("optimizer: inlined globals in <main> are registers", test_inlined_global_access_in_main_uses_registers)
+    check("optimizer: registers and jump targets stay in range", test_optimized_registers_cover_every_instruction)
 
     print(f"\nResults: {passed} passed, {failed} failed")
     if failed:

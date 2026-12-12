@@ -5,6 +5,14 @@ The programs are in differential_programs.py. EXPECTED below was recorded by
 running them on the old GVM, so a difference means the new GVM changed what a
 program does (including its error messages).
 
+Every program runs eight ways: optimized and plain bytecode
+(CodeGenerator(optimize=False)), each on the GVM's fast loop, on its
+checked loop (GVM_MODE=checked), as machine code from the JIT
+(GVM_MODE=jit) and as a standalone executable (gvm --native-out, what
+`gexo build --native` makes). All must print the same. The
+OPTIMIZER_PROGRAMS have no recorded output: there the plain bytecode on the
+checked loop is the reference.
+
     python tests/test_differential.py
 """
 
@@ -12,14 +20,19 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for path in (ROOT_DIR, os.path.dirname(os.path.abspath(__file__))):
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from differential_programs import PROGRAMS  # noqa: E402
-from gexo import bytecode_document, compile_source, find_gvm  # noqa: E402
+from compiler.codegen import CodeGenerator  # noqa: E402
+from compiler.lexer import lex  # noqa: E402
+from compiler.parser import Parser  # noqa: E402
+from compiler.semantic import SemanticAnalyzer  # noqa: E402
+from differential_programs import OPTIMIZER_PROGRAMS, PROGRAMS  # noqa: E402
+from gexo import bytecode_document, find_gvm  # noqa: E402
 
 EXPECTED = {
     'int maths': '12\n22\n-85\n-3\n2\n-3\n-2\n3\n2\n20\n20\n14\n-14\n68\n68\n4\n1\n-17\n17\n9223372036854775807\n-9223372036854775808\n',
@@ -38,36 +51,70 @@ EXPECTED = {
     'nested loops in a function': '198\n',
     'if chains': 'negative\nzero\nsmall\nlarge\ntrue\ntrue\nfalse\n',
     'defaults and compound assignment': '0\n0.0\n\nfalse\n10\n10.0\nz\n',
-    'int overflow error': '9223372036854775806\nRuntime error: Integer overflow (the number is too big for an int)\n',
-    'int overflow multiply': 'Runtime error: Integer overflow (the number is too big for an int)\n',
-    'int overflow negate': 'Runtime error: Integer overflow (the number is too big for an int)\n',
-    'int overflow divide': '0\nRuntime error: Integer overflow (the number is too big for an int)\n',
-    'division by zero int': '2\nRuntime error: Division by zero\n',
-    'modulo by zero int': 'Runtime error: Division by zero\n',
-    'division by constant zero': 'before\nRuntime error: Division by zero\n',
-    'division by zero float': 'Runtime error: Division by zero\n',
-    'division of a constant by zero float': 'Runtime error: Division by zero\n',
-    'modulo by zero float': 'Runtime error: Division by zero\n',
-    'too deep recursion': 'start\nRuntime error: Maximum call depth exceeded\n',
-    'counting loop overflow': 'Runtime error: Integer overflow (the number is too big for an int)\n',
+    'int overflow error': '9223372036854775806\nRuntime error: integer overflow at line 4, column 9\n',
+    'int overflow multiply': 'Runtime error: integer overflow at line 3, column 9\n',
+    'int overflow negate': 'Runtime error: integer overflow at line 3, column 9\n',
+    'int overflow divide': '0\nRuntime error: integer overflow at line 5, column 9\n',
+    'division by zero int': '2\nRuntime error: division by zero at line 4, column 13\n',
+    'modulo by zero int': 'Runtime error: division by zero at line 3, column 13\n',
+    'division by constant zero': 'before\nRuntime error: division by zero at line 4, column 13\n',
+    'division by zero float': 'Runtime error: division by zero at line 3, column 15\n',
+    'division of a constant by zero float': 'Runtime error: division by zero at line 3, column 15\n',
+    'modulo by zero float': 'Runtime error: division by zero at line 3, column 15\n',
+    'too deep recursion': 'start\nRuntime error: maximum call depth exceeded at line 2, column 23\n',
+    'counting loop overflow': 'Runtime error: integer overflow at line 3, column 61\n',
 }
 
 
-def run(source):
-    _, _, bytecode = compile_source(source)
+def compile_program(source, optimize):
+    program = Parser(lex(source)).parse_program()
+    SemanticAnalyzer().analyze(program)
+    return CodeGenerator(optimize=optimize).generate(program)
+
+
+def run(source, optimize=True, mode="fast"):
+    """Output of the program. mode "fast" also checks that the GVM can use
+    its fast loop (compiler output always can), "jit" that it can compile
+    it. "native" builds an executable and runs that."""
+    bytecode = json.dumps(bytecode_document(compile_program(source, optimize)))
+    if mode == "native":
+        with tempfile.TemporaryDirectory() as folder:
+            exe = os.path.join(folder, "program")
+            build = subprocess.run([find_gvm(), "--native-out", exe, "-"], input=bytecode,
+                                   capture_output=True, text=True)
+            if build.returncode != 0:
+                return "build failed: " + build.stdout + build.stderr
+            if os.name == "nt":
+                exe += ".exe"
+            return subprocess.run([exe], capture_output=True, text=True).stdout
     result = subprocess.run(
-        [find_gvm(), "-"], input=json.dumps(bytecode_document(bytecode)),
-        capture_output=True, text=True,
+        [find_gvm(), "-"], input=bytecode,
+        capture_output=True, text=True, env=dict(os.environ, GVM_MODE=mode),
     )
     return result.stdout
+
+
+WAYS = [(True, "fast"), (True, "checked"), (False, "fast"), (False, "checked"),
+        (True, "jit"), (False, "jit"), (True, "native"), (False, "native")]
 
 
 def differences():
     found = []
     for name, source in PROGRAMS:
-        got = run(source)
-        if got != EXPECTED[name]:
-            found.append(f"{name}:\n  expected {EXPECTED[name]!r}\n  got      {got!r}")
+        for optimize, mode in WAYS:
+            got = run(source, optimize, mode)
+            if got != EXPECTED[name]:
+                found.append(f"{name} (optimize={optimize}, {mode}):\n"
+                             f"  expected {EXPECTED[name]!r}\n  got      {got!r}")
+    for name, source in OPTIMIZER_PROGRAMS:
+        reference = run(source, False, "checked")
+        for optimize, mode in WAYS:
+            if (optimize, mode) == (False, "checked"):
+                continue
+            got = run(source, optimize, mode)
+            if got != reference:
+                found.append(f"{name} (optimize={optimize}, {mode}):\n"
+                             f"  expected {reference!r}\n  got      {got!r}")
     return found
 
 
@@ -81,6 +128,7 @@ if __name__ == "__main__":
     found = differences()
     for line in found:
         print("FAIL: " + line)
-    print(f"\nResults: {len(PROGRAMS) - len(found)} passed, {len(found)} failed")
+    total = len(PROGRAMS) * len(WAYS) + len(OPTIMIZER_PROGRAMS) * (len(WAYS) - 1)
+    print(f"\nResults: {total - len(found)} passed, {len(found)} failed")
     if found:
         sys.exit(1)

@@ -63,7 +63,13 @@ println("apples: " + 3);
 ```
 
 ```text
-Semantic error: Operator 'PLUS' cannot be applied to STRING_TYPE and INT_TYPE at line 1, column 20
+error: mismatched types: cannot add a string and an int
+ --> prog.gx:1:9
+  |
+1 | println("apples: " + 3);
+  |         ^^^^^^^^^^^^^^ string + int
+  |
+help: Gexo does not turn other values into strings automatically; print the parts one after another: `print("apples: "); println(3);`
 ```
 
 Several arguments in one call are not supported:
@@ -73,7 +79,17 @@ println("a", "b");
 ```
 
 ```text
-Syntax error: Expected RPAREN, but got COMMA at line 1, column 12
+error: expected `)`, found `,`
+ --> prog.gx:1:12
+  |
+1 | println("a", "b");
+  |            ^ expected `)` here
+  |
+note: to close this `(`
+ --> prog.gx:1:8
+  |
+1 | println("a", "b");
+  |        - opened here
 ```
 
 Next: [Comments](comments.md)

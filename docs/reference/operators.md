@@ -84,7 +84,13 @@ println(1 / 0);
 ```
 
 ```text
-Runtime error: Division by zero
+error: division by zero
+ --> prog.gx:1:13
+  |
+1 | println(1 / 0);
+  |             ^ this is 0
+  |
+help: check that this is not 0 before dividing
 ```
 
 Unary minus:
@@ -107,7 +113,7 @@ println(5 - -2);
 `+` joins two strings. Both sides must be strings. A number is not converted automatically.
 
 ```java
-println("Geo" + "nex");
+println("Ge" + "xo");
 ```
 
 ```text
@@ -119,7 +125,13 @@ println("n = " + 5);
 ```
 
 ```text
-Semantic error: Operator 'PLUS' cannot be applied to STRING_TYPE and INT_TYPE at line 1, column 16
+error: mismatched types: cannot add a string and an int
+ --> prog.gx:1:9
+  |
+1 | println("n = " + 5);
+  |         ^^^^^^^^^^ string + int
+  |
+help: Gexo does not turn other values into strings automatically; print the parts one after another: `print("n = "); println(5);`
 ```
 
 ## Comparison
@@ -149,7 +161,13 @@ println("a" < "b");
 ```
 
 ```text
-Semantic error: Operator 'LESS' requires numeric types, but got STRING_TYPE and STRING_TYPE at line 1, column 13
+error: cannot compare a string and a string with `<`
+ --> prog.gx:1:9
+  |
+1 | println("a" < "b");
+  |         ^^^^^^^^^ string < string
+  |
+help: `<` compares numbers only; to check if two values are equal, use `==`
 ```
 
 ## Logical
@@ -212,7 +230,13 @@ println(1 + true);
 ```
 
 ```text
-Semantic error: Operator 'PLUS' cannot be applied to INT_TYPE and BOOL_TYPE at line 1, column 11
+error: mismatched types: cannot add an int and a bool
+ --> prog.gx:1:9
+  |
+1 | println(1 + true);
+  |         ^^^^^^^^ int + bool
+  |
+help: math works on int and float values (and `+` joins two strings)
 ```
 
 ```java
@@ -220,7 +244,13 @@ println(true && "x");
 ```
 
 ```text
-Semantic error: Operator 'AND' requires BOOL_TYPE on both sides, but got BOOL_TYPE and STRING_TYPE at line 1, column 14
+error: `&&` needs a bool on both sides, but the right side is a string
+ --> prog.gx:1:17
+  |
+1 | println(true && "x");
+  |                 ^^^ this is a string
+  |
+help: compare it to get a bool, for example `"x" != ""`
 ```
 
 Next: [Control flow](control-flow.md)

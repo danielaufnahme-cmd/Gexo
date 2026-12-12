@@ -4,6 +4,7 @@
     python gvm/bench/run.py --python        also time the plain Python 3 versions
     python gvm/bench/run.py --gvm PATH      time another gvm binary
     python gvm/bench/run.py --runs 5        best of 5 runs
+    python gvm/bench/run.py --mode interp   time an engine (GVM_MODE: jit, interp, checked)
 
 Each benchmark is compiled once to a .gxb file in a temporary folder, so the
 times are for the GVM alone (no Python compiler start-up). The GVM output must
@@ -27,12 +28,12 @@ from gexo import bytecode_document, compile_source, find_gvm  # noqa: E402
 BENCHMARKS = ["fib", "loops", "floats", "strings", "calls", "globals"]
 
 
-def best_time(command, runs):
+def best_time(command, runs, env=None):
     best = None
     output = None
     for _ in range(runs):
         start = time.perf_counter()
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command, capture_output=True, text=True, env=env)
         elapsed = time.perf_counter() - start
         if result.returncode != 0:
             sys.exit(f"{' '.join(command)} failed:\n{result.stdout}{result.stderr}")
@@ -46,6 +47,7 @@ def main():
     parser.add_argument("--gvm", default=find_gvm())
     parser.add_argument("--python", action="store_true", help="also time the Python versions")
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--mode", default="", help="GVM_MODE for the GVM (default: the JIT if it can)")
     parser.add_argument("names", nargs="*", default=BENCHMARKS)
     args = parser.parse_args()
 
@@ -58,7 +60,8 @@ def main():
             with open(gxb, "w") as f:
                 json.dump(bytecode_document(bytecode), f)
 
-            gvm_time, gvm_out = best_time([args.gvm, gxb], args.runs)
+            env = dict(os.environ, GVM_MODE=args.mode)
+            gvm_time, gvm_out = best_time([args.gvm, gxb], args.runs, env)
             py_text = ""
             if args.python:
                 py_time, py_out = best_time([sys.executable, os.path.join(HERE, f"{name}.py")], 1)

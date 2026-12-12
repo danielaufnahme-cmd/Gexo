@@ -1,3 +1,5 @@
+> This is the original alpha plan from before the first release. It is done and kept as history. For what is done and what comes next, see [Roadmap and limits](roadmap-and-limits.md). The commands below (`python gexo.py ...`) still work, but the `gexo` command is now the normal way.
+
 # Gexo Alpha Plan: Steps 2, 3 and 4
 
 Goal of the alpha: `python gexo.py run examples/hello.gx` prints the right output.
