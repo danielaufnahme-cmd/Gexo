@@ -2,6 +2,8 @@ try:
     from compiler.ast_nodes import (
         Assignment,
         BinaryOp,
+        Break,
+        Continue,
         For,
         FunctionCall,
         FunctionDef,
@@ -24,6 +26,8 @@ except ImportError:
     from ast_nodes import (
         Assignment,
         BinaryOp,
+        Break,
+        Continue,
         For,
         FunctionCall,
         FunctionDef,
@@ -60,6 +64,8 @@ expected = [
     "WHILE",
     "FOR",
     "RETURN",
+    "BREAK",
+    "CONTINUE",
     "PLUS",
     "MINUS",
     "STAR",
@@ -721,13 +727,6 @@ class Parser:
                 "unknown type",
                 f"write `{gexo_type} {following.value}`",
             )
-        if word in ("break", "continue"):
-            return self.error_at(
-                token,
-                f"Gexo has no `{word}` statement yet",
-                "not supported",
-                "control the loop through its condition instead",
-            )
         if word == "import" and following.type == "IDENTIFIER" and following.value == "gexo":
             return self.error_at(
                 token,
@@ -779,7 +778,26 @@ class Parser:
             return self.parse_print()
         if token.type == "RETURN":
             return self.parse_return()
+        if token.type in ("BREAK", "CONTINUE"):
+            return self.parse_loop_jump()
         raise self.statement_error(token)
+
+    def parse_loop_jump(self):
+        """`break;` or `continue;` (the semantic pass checks they are in a loop)."""
+        token = self.current_token()
+        self.advance()
+        following = self.current_token()
+        if following.type != "SEMICOLON" and following.line == token.line and following.type not in ("RBRACE", "EOF"):
+            raise self.error_at(
+                following,
+                f"expected `;` after `{token.value}`, found {describe(following)}",
+                "expected `;` here",
+                f"`{token.value}` takes no value: write `{token.value};`",
+            )
+        self.expect("SEMICOLON")
+        kind = Break if token.type == "BREAK" else Continue
+        node = kind(line=token.line, column=token.column)
+        return self.set_span(node, token.line, token.column)
 
     def statement_error(self, token, end=";"):
         if token.type == "ELSE":

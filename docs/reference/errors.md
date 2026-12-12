@@ -147,7 +147,7 @@ Other syntax messages with a suggested fix:
 | ``Gexo has no `===` operator`` | write `==` |
 | ``` `else` without a matching `if` ``` | `else` not right after an `if` block |
 | ``Gexo writes `++` after the name`` | `++i` → `i++` |
-| ``Gexo has no `break` statement yet`` | also `continue` |
+| ``expected `;` after `break`, found ...`` | `break` and `continue` take no value |
 
 ## Semantic errors
 
@@ -277,6 +277,7 @@ Common semantic errors:
 | ``` `f` returns nothing (void), so `return` cannot give a value ``` | `return value;` in `void` |
 | ``` `f` returns nothing (void), so it cannot be used as a value ``` | using a `void` call in an expression |
 | ``functions cannot be defined inside other functions`` | function inside function |
+| ``` `break` outside of a loop``` | `break` or `continue` not inside a `while` or `for` of the same function |
 
 ## Runtime errors
 

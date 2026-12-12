@@ -433,6 +433,46 @@ def test_optimized_registers_cover_every_instruction():
             assert all(t <= len(fn["code"]) for t in jump_targets(fn["code"])), name
 
 
+
+def test_break_and_continue_targets():
+    # while: break goes past the test, continue to the test.
+    code = compile_source("int i = 0; while (i < 9) { i++; if (i == 2) { continue; } if (i == 5) { break; } }")["<main>"]["code"]
+    jumps = [arg for op, arg in code if op == "JUMP"]
+    test = jumps[0]  # the first JUMP goes to the test at the bottom
+    assert code[test][0] == "JUMP_IF_LT_INT_K", code
+    assert jumps[1:] == [test, len(code) - 1], code  # continue, break (to HALT)
+
+
+def test_continue_in_for_runs_the_update():
+    # Not a counting loop (the update is `i += 2`): continue jumps to the update.
+    code = compile_source("for (int i = 0; i < 9; i += 2) { if (i == 4) { continue; } println(i); }")["<main>"]["code"]
+    update = [pc for pc, (op, arg) in enumerate(code) if op == "ADD_INT_K" and arg[1] == arg[0]]
+    continues = [arg for op, arg in code if op == "JUMP"][1:]
+    assert continues == update, code
+    # A counting loop: continue jumps to the INC_JUMP instruction.
+    code = compile_source("for (int i = 0; i < 9; i++) { if (i == 4) { continue; } if (i == 6) { break; } }")["<main>"]["code"]
+    inc = [pc for pc, (op, _) in enumerate(code) if op == "INC_JUMP_IF_LT_INT_K"]
+    jumps = [arg for op, arg in code if op == "JUMP"]
+    assert jumps == [inc[0], inc[0] + 1], code
+
+
+def test_break_in_nested_loops_leaves_the_inner_one():
+    code = compile_optimized("""
+        for (int a = 0; a < 3; a++) {
+            for (int b = 0; b < 3; b++) { if (b == a) { break; } println(b); }
+            println(a);
+        }""")["<main>"]["code"]
+    # The inner break jumps to `println(a)`, which is right after the inner loop.
+    exits = [arg[-1] for op, arg in code if op == "JUMP_IF_EQ_INT"]
+    assert len(exits) == 1 and code[exits[0]][0] == "PRINTLN", code
+
+
+def test_void_function_ending_in_a_loop_with_break_returns():
+    fn = compile_optimized("void f(int n) { while (true) { if (n > 3) { break; } n++; } }")["f"]
+    assert ("RETURN", None) in fn["code"]
+    assert all(t < len(fn["code"]) for t in jump_targets(fn["code"]))
+
+
 if __name__ == "__main__":
     check("2 + 3 generates LOAD_CONST then ADD_INT_K", test_arithmetic)
     check("typed instructions for int, float, string, bool", test_typed_instructions)
@@ -465,6 +505,10 @@ if __name__ == "__main__":
     check("optimizer: nothing is inlined into recursive functions", test_no_inlining_into_recursive_function)
     check("optimizer: inlined globals in <main> are registers", test_inlined_global_access_in_main_uses_registers)
     check("optimizer: registers and jump targets stay in range", test_optimized_registers_cover_every_instruction)
+    check("break and continue jump to the end and the test", test_break_and_continue_targets)
+    check("continue in a for-loop runs the update", test_continue_in_for_runs_the_update)
+    check("break leaves only the innermost loop", test_break_in_nested_loops_leaves_the_inner_one)
+    check("void function ending in a loop with break returns", test_void_function_ending_in_a_loop_with_break_returns)
 
     print(f"\nResults: {passed} passed, {failed} failed")
     if failed:

@@ -160,6 +160,86 @@ println(i);
 3
 ```
 
+## break and continue
+
+`break;` leaves a loop at once. `continue;` skips the rest of the body and goes on with the next round. Both work in `while` and `for` loops.
+
+```java
+int n = 0;
+while (true) {
+    n++;
+    if (n % 2 == 0) {
+        continue;   // skip even numbers
+    }
+    if (n > 7) {
+        break;      // stop the loop
+    }
+    print(n);
+}
+println();
+```
+
+```text
+1357
+```
+
+In a `for` loop, `continue` still runs the update, so the counter moves on:
+
+```java
+for (int i = 0; i < 6; i++) {
+    if (i == 2) {
+        continue;
+    }
+    print(i);
+}
+println();
+```
+
+```text
+01345
+```
+
+In nested loops, `break` and `continue` affect only the innermost loop they are in:
+
+```java
+for (int a = 1; a <= 3; a++) {
+    for (int b = 1; b <= 3; b++) {
+        if (b > a) {
+            break;   // leaves the inner loop only
+        }
+        print(b);
+    }
+    println();
+}
+```
+
+```text
+1
+12
+123
+```
+
+`break` and `continue` need a loop around them in the same function. Anywhere else they are an error:
+
+```java
+int x = 5;
+if (x > 3) {
+    break;
+}
+```
+
+```text
+error: `break` outside of a loop
+ --> prog.gx:3:5
+  |
+3 |     break;
+  |     ^^^^^ not inside a loop
+  |
+help: `break` only works inside a `while` or `for` loop
+```
+
+To leave a whole function from inside a loop, use `return`.
+
 ## Nesting
 
 Loops and conditions can be nested inside each other and inside functions.
@@ -179,8 +259,5 @@ for (int row = 1; row <= 3; row++) {
 2 4 6 
 3 6 9 
 ```
-
-> [!NOTE]
-> `break` and `continue` do not exist in the alpha. See [Roadmap and limits](../roadmap-and-limits.md).
 
 Next: [Functions](functions.md)

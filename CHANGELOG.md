@@ -12,6 +12,7 @@ The first working alpha, December 2026: `gexo run file.gx` compiles to bytecode 
 
 ### Changed since the first working alpha
 
+* `break;` and `continue;` in `while` and `for` loops. They affect the innermost loop; `continue` in a `for` loop still runs the update. Outside a loop they are a compile error (``break` outside of a loop``). `break` and `continue` are keywords now and cannot be names.
 * The GVM is a Rust program (`gvm/`), about 50 times faster than the first, Python-based GVM, which is retired. `int` is now 64 bits and overflow is a runtime error.
 * The GVM is a register machine with typed and combined instructions (bytecode version 4): 3-7x faster than the first Rust GVM. Proven-typed programs run with untagged 8-byte registers and cheaper calls.
 * The compiler has an optimizer: it folds constants, inlines small functions and removes dead code. A `void` function that ends in an `if` no longer fails with "Instruction pointer out of range".
@@ -27,7 +28,6 @@ The first working alpha, December 2026: `gexo run file.gx` compiles to bytecode 
 ### Planned
 
 * Online playground (in progress)
-* `break` and `continue`
 * Arrays, with a garbage collector for arrays and objects
 * Standard library
 * Imports

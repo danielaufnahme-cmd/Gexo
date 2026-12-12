@@ -259,6 +259,9 @@ class CodeGenerator:
         """
         self.current_function = name
         self.code = []
+        # The loops being generated, innermost last: the `break` and
+        # `continue` jumps of each, patched when the loop is done.
+        self.loops = []
         # Functions always have a scope for their parameters, so their
         # declarations are local. Top-level declarations in <main> are global.
         self.scopes = [] if name == "<main>" else [dict(params)]
@@ -732,6 +735,8 @@ class CodeGenerator:
             "If": self.generate_if,
             "While": self.generate_while,
             "For": self.generate_for,
+            "Break": self.generate_break,
+            "Continue": self.generate_continue,
             "FunctionCall": self.generate_call_statement,
             "Return": self.generate_return,
             "Import": self.generate_import,
@@ -823,16 +828,37 @@ class CodeGenerator:
             for jump in to_else:
                 self.patch(jump, self.label())
 
+    def loop_body(self, statements):
+        """Generates a loop's body. Returns its `break` and `continue`
+        jumps, for the caller to patch."""
+        loop = {"break": [], "continue": []}
+        self.loops.append(loop)
+        self.block(statements)
+        self.loops.pop()
+        return loop
+
+    def generate_break(self, node):
+        self.loops[-1]["break"].append(self.emit("JUMP", None))
+
+    def generate_continue(self, node):
+        self.loops[-1]["continue"].append(self.emit("JUMP", None))
+
+    def patch_all(self, jumps, target):
+        for jump in jumps:
+            self.patch(jump, target)
+
     def generate_while(self, node):
         # The test sits at the bottom, so each round costs one jump.
         to_test = self.emit("JUMP", None)
         body = self.label()
-        self.block(node.body)
-        self.patch(to_test, self.label())
+        loop = self.loop_body(node.body)
+        test = self.label()
+        self.patch(to_test, test)
+        self.patch_all(loop["continue"], test)
         to_body = []
         self.condition(node.condition, True, to_body)
-        for jump in to_body:
-            self.patch(jump, body)
+        self.patch_all(to_body, body)
+        self.patch_all(loop["break"], self.label())
 
     def counting_loop(self, node):
         """For `for (...; i < n; i++)` and the like: the update and test as
@@ -873,21 +899,24 @@ class CodeGenerator:
             to_end = []
             self.condition(node.condition, False, to_end)
             body = self.label()
-            self.block(node.body)
+            loop = self.loop_body(node.body)
+            # `continue` goes to the counting jump, which does the update.
+            self.patch_all(loop["continue"], self.label())
             self.emit(op, [counter, limit, body], self.site(node.update))
-            for jump in to_end:
-                self.patch(jump, self.label())
+            self.patch_all(to_end + loop["break"], self.label())
             self.scopes.pop()
             return
         to_test = self.emit("JUMP", None)
         body = self.label()
-        self.block(node.body)
+        loop = self.loop_body(node.body)
+        # `continue` runs the update, then the test.
+        self.patch_all(loop["continue"], self.label())
         self.generate_statement(node.update)
         self.patch(to_test, self.label())
         to_body = []
         self.condition(node.condition, True, to_body)
-        for jump in to_body:
-            self.patch(jump, body)
+        self.patch_all(to_body, body)
+        self.patch_all(loop["break"], self.label())
         self.scopes.pop()
 
     def generate_call_statement(self, node):

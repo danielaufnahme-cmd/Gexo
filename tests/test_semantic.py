@@ -531,6 +531,23 @@ def test_broken_statements():
     expect_semantic_error("non-bool while condition", "while (1) {}", "the `while` condition must be a bool, but this is an int")
     expect_semantic_error("non-bool for condition", "for (int i = 0; i; i++) {}", "the `for` condition must be a bool, but this is an int")
 
+    expect_valid("break and continue in nested loops", """
+        for (int i = 0; i < 3; i++) {
+            while (true) { if (i == 1) { break; } continue; }
+            if (i == 2) { continue; }
+            break;
+        }
+    """)
+    expect_valid("break in a loop inside a function", "void f() { while (true) { break; } }")
+    expect_semantic_error("break at the top level", "break;", "`break` outside of a loop")
+    expect_semantic_error("continue in an if, outside a loop", "if (true) { continue; }", "`continue` outside of a loop")
+    expect_semantic_error("break after a loop has ended", "while (false) { } break;", "`break` outside of a loop")
+    expect_semantic_error(
+        "a loop around a function definition does not count",
+        "void f() { break; } while (true) { f(); }",
+        "`break` outside of a loop",
+    )
+
     expect_semantic_error(
         "return type mismatch string for int",
         """

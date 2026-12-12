@@ -11,6 +11,8 @@ from compiler.ast_nodes import (
     ASTNode,
     Assignment,
     BinaryOp,
+    Break,
+    Continue,
     For,
     FunctionCall,
     FunctionDef,
@@ -94,6 +96,9 @@ def check_ast_node(node, seen_classes=None):
             assert set(param.keys()) == {"type", "name"}, f"Unexpected parameter keys: {param}"
         for stmt in node.body:
             check_ast_node(stmt, seen_classes)
+
+    elif isinstance(node, (Break, Continue)):
+        pass
 
     elif isinstance(node, Return):
         if node.value is not None:
@@ -351,10 +356,31 @@ def test_cli_execution():
             os.remove(tmp_path)
 
 
+def test_break_continue():
+    global passed, failed
+
+    program, _ = expect_valid(
+        "break and continue in loops",
+        "while (true) { break; }\nfor (int i = 0; i < 3; i++) { if (i == 1) { continue; } }",
+    )
+    if program is not None:
+        body = program.statements[0].body[0]
+        inner = program.statements[1].body[0].body[0]
+        if isinstance(body, Break) and isinstance(inner, Continue) and body.span == (1, 16, 1, 22):
+            passed += 1
+            print("PASS: break and continue nodes")
+        else:
+            failed += 1
+            print(f"FAIL: break and continue nodes -> {body!r} {inner!r}")
+    # The parser does not know about loops; the semantic pass checks that.
+    expect_valid("break outside a loop parses", "break;")
+
+
 if __name__ == "__main__":
     test_stress_file()
     test_valid_syntax_and_ast()
     test_broken_eof_and_syntax()
+    test_break_continue()
     test_cli_execution()
 
     print(f"\nResults: {passed} passed, {failed} failed")

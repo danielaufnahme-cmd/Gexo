@@ -2,6 +2,8 @@ try:
     from compiler.ast_nodes import (
         Assignment,
         BinaryOp,
+        Break,
+        Continue,
         For,
         FunctionCall,
         FunctionDef,
@@ -22,6 +24,8 @@ except ImportError:
     from ast_nodes import (
         Assignment,
         BinaryOp,
+        Break,
+        Continue,
         For,
         FunctionCall,
         FunctionDef,
@@ -227,6 +231,8 @@ class SemanticAnalyzer:
         self.global_positions = {}
         self.scope_positions = []
         self.current_function = None
+        # How many loops the statement being checked is inside (for `break`).
+        self.loop_depth = 0
         self.declarations = []
 
     # ---------------------------------------------------------------- helpers
@@ -814,6 +820,8 @@ class SemanticAnalyzer:
         outer_positions = self.scope_positions
         self.current_function_return_type = node.return_type
         self.current_function = node.name
+        outer_loop_depth = self.loop_depth
+        self.loop_depth = 0
         self.scopes = [{}]
         self.scope_positions = [{}]
         positions = getattr(node, "parameter_positions", None)
@@ -827,6 +835,7 @@ class SemanticAnalyzer:
             self.check_statement(inner)
         self.scopes = outer_scopes
         self.scope_positions = outer_positions
+        self.loop_depth = outer_loop_depth
         self.current_function_return_type = None
         self.current_function = None
         if node.return_type != "VOID_TYPE" and not self.check_return_paths(node.body):
@@ -956,7 +965,9 @@ class SemanticAnalyzer:
 
         if isinstance(node, While):
             self.check_condition("while", node)
+            self.loop_depth += 1
             self.check_block(node.body)
+            self.loop_depth -= 1
             return
 
         if isinstance(node, For):
@@ -965,9 +976,29 @@ class SemanticAnalyzer:
             self.check_statement(node.init)
             self.check_condition("for", node)
             self.check_statement(node.update)
+            self.loop_depth += 1
             self.check_block(node.body)
+            self.loop_depth -= 1
             self.scopes.pop()
             self.scope_positions.pop()
+            return
+
+        if isinstance(node, (Break, Continue)):
+            if self.loop_depth == 0:
+                word = "break" if isinstance(node, Break) else "continue"
+                if self.current_function is not None:
+                    help = (
+                        f"`{word}` only works inside a `while` or `for` loop of the same "
+                        f"function; to leave `{self.current_function}`, use `return`"
+                    )
+                else:
+                    help = f"`{word}` only works inside a `while` or `for` loop"
+                raise self.error(
+                    f"`{word}` outside of a loop",
+                    (node.line, node.column, len(word)),
+                    "not inside a loop",
+                    help,
+                )
             return
 
         if isinstance(node, FunctionDef):

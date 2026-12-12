@@ -373,6 +373,6 @@ taskset -c 22 python gvm/bench/run.py --mode interp --python   # interpreter and
 
 ## What Gexo does not have yet
 
-Compared to the other three, Gexo 0.0.1 (alpha) has no classes, arrays, imports, standard library, `const`, `char`, `break` or `continue`. See [Roadmap and limits](roadmap-and-limits.md).
+Compared to the other three, Gexo 0.0.1 (alpha) has no classes, arrays, imports, standard library, `const` or `char`. See [Roadmap and limits](roadmap-and-limits.md).
 
 Next: [Command line](cli.md)

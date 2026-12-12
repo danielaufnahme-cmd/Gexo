@@ -381,3 +381,29 @@ string e;
 println(e == "");
 """),
 ]
+
+# Programs for break/continue (added with that feature).
+# Their expected outputs in test_differential.py were checked by hand.
+FEATURE_PROGRAMS = [
+    ("break and continue", """
+int i = 0;
+while (true) { i++; if (i % 3 == 0) { continue; } if (i > 10) { break; } print(i); print(" "); }
+println();
+for (int j = 0; j < 20; j++) { if (j % 2 == 1) { continue; } if (j >= 12) { break; } print(j); }
+println();
+for (int j = 20; j > 0; j -= 4) { if (j == 12) { continue; } print(j); print(","); }
+println();
+int n = 5;
+for (int j = 0; j < n; j++) { for (int k = 0; k < n; k++) { if (k == j) { break; } if (k == 1) { continue; } print(k); } print("/"); }
+println();
+int firstSquareOver(int limit) { int x = 1; while (true) { if (x * x > limit) { break; } x++; } return x; }
+println(firstSquareOver(50));
+void countdown(int from) { while (from > 0) { from--; if (from == 2) { continue; } if (from == 0) { break; } print(from); } println(); }
+countdown(5);
+int sumOdd(int to) { int s = 0; for (int j = 0; j <= to; j++) { if (j % 2 == 0) { continue; } s += j; } return s; }
+println(sumOdd(9) + sumOdd(100));
+int loops = 0;
+while (loops < 3) { loops++; for (int j = 0; j < 10; j++) { if (j == loops) { break; } } continue; }
+println(loops);
+"""),
+]

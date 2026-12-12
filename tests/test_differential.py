@@ -11,7 +11,8 @@ checked loop (GVM_MODE=checked), as machine code from the JIT
 (GVM_MODE=jit) and as a standalone executable (gvm --native-out, what
 `gexo build --native` makes). All must print the same. The
 OPTIMIZER_PROGRAMS have no recorded output: there the plain bytecode on the
-checked loop is the reference.
+checked loop is the reference. The FEATURE_PROGRAMS (break/continue: newer
+than the old GVM) have outputs checked by hand in FEATURE_EXPECTED.
 
     python tests/test_differential.py
 """
@@ -31,7 +32,7 @@ from compiler.codegen import CodeGenerator  # noqa: E402
 from compiler.lexer import lex  # noqa: E402
 from compiler.parser import Parser  # noqa: E402
 from compiler.semantic import SemanticAnalyzer  # noqa: E402
-from differential_programs import OPTIMIZER_PROGRAMS, PROGRAMS  # noqa: E402
+from differential_programs import FEATURE_PROGRAMS, OPTIMIZER_PROGRAMS, PROGRAMS  # noqa: E402
 from gexo import bytecode_document, find_gvm  # noqa: E402
 
 EXPECTED = {
@@ -63,6 +64,10 @@ EXPECTED = {
     'modulo by zero float': 'Runtime error: division by zero at line 3, column 15\n',
     'too deep recursion': 'start\nRuntime error: maximum call depth exceeded at line 2, column 23\n',
     'counting loop overflow': 'Runtime error: integer overflow at line 3, column 61\n',
+}
+
+FEATURE_EXPECTED = {
+    'break and continue': '1 2 4 5 7 8 10 \n0246810\n20,16,8,4,\n/0/0/02/023/\n8\n431\n2525\n3\n',
 }
 
 
@@ -106,6 +111,12 @@ def differences():
             if got != EXPECTED[name]:
                 found.append(f"{name} (optimize={optimize}, {mode}):\n"
                              f"  expected {EXPECTED[name]!r}\n  got      {got!r}")
+    for name, source in FEATURE_PROGRAMS:
+        for optimize, mode in WAYS:
+            got = run(source, optimize, mode)
+            if got != FEATURE_EXPECTED[name]:
+                found.append(f"{name} (optimize={optimize}, {mode}):\n"
+                             f"  expected {FEATURE_EXPECTED[name]!r}\n  got      {got!r}")
     for name, source in OPTIMIZER_PROGRAMS:
         reference = run(source, False, "checked")
         for optimize, mode in WAYS:
@@ -120,6 +131,7 @@ def differences():
 
 def test_programs_match_old_gvm():
     assert set(EXPECTED) == {name for name, _ in PROGRAMS}
+    assert set(FEATURE_EXPECTED) == {name for name, _ in FEATURE_PROGRAMS}
     found = differences()
     assert not found, "\n".join(found)
 
@@ -128,7 +140,7 @@ if __name__ == "__main__":
     found = differences()
     for line in found:
         print("FAIL: " + line)
-    total = len(PROGRAMS) * len(WAYS) + len(OPTIMIZER_PROGRAMS) * (len(WAYS) - 1)
+    total = (len(PROGRAMS) + len(FEATURE_PROGRAMS)) * len(WAYS) + len(OPTIMIZER_PROGRAMS) * (len(WAYS) - 1)
     print(f"\nResults: {total - len(found)} passed, {len(found)} failed")
     if found:
         sys.exit(1)

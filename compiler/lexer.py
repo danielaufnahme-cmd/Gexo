@@ -21,6 +21,8 @@ dictionary = {
     "while": "WHILE",
     "for": "FOR",
     "return": "RETURN",
+    "break": "BREAK",
+    "continue": "CONTINUE",
 }
 operators = {
     "+": "PLUS",

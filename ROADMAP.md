@@ -27,7 +27,7 @@ Versions: `0.0.x` is alpha, `0.x` is beta and `1.x` and up is release (each numb
 
 In this order:
 
-* [ ] `break` and `continue`
+* [x] `break` and `continue`
 * [ ] Arrays (with a garbage collector in the GVM for them)
 * [ ] Small standard library: strings, math, files
 * [ ] Gexo modules (`import math;`)

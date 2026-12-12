@@ -166,6 +166,20 @@ class Return(ASTNode):
         return f"Return(value={self.value!r})"
 
 
+class Break(ASTNode):
+    """`break;`: leaves the innermost loop."""
+
+    def __repr__(self):
+        return "Break()"
+
+
+class Continue(ASTNode):
+    """`continue;`: goes on with the next round of the innermost loop."""
+
+    def __repr__(self):
+        return "Continue()"
+
+
 class Import(ASTNode):
     """`import gexo.zen;`: the only import there is (an easter egg)."""
 

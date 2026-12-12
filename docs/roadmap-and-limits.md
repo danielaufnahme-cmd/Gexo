@@ -21,7 +21,6 @@ Gexo is a hobby project and the alpha is early. Everything on this page can chan
 | Feature | State |
 |---|---|
 | Arrays and collections | planned, next |
-| `break` and `continue` | planned, next (the compiler says "no `break` statement yet") |
 | Standard library (math, strings, files) | planned |
 | Imports (`import math;`) | planned. Only the hidden `import gexo.zen;` works; any other import is an error |
 | Classes and objects | planned, keyword not chosen |
@@ -53,13 +52,12 @@ These behave in ways you should know about.
 
 The language aims to combine readability with the structure of Java and C++. Planned steps, roughly in order:
 
-1. `break` and `continue`.
-2. Arrays, with a garbage collector in the GVM.
-3. A standard library.
-4. Imports and modules, including Gexo files, data files and Python modules.
-5. `const`, `char` and classes.
-6. Better tooling: a formatter, a project system, editor support.
-7. Self-hosting.
+1. Arrays, with a garbage collector in the GVM.
+2. A standard library.
+3. Imports and modules, including Gexo files, data files and Python modules.
+4. `const`, `char` and classes.
+5. Better tooling: a formatter, a project system, editor support.
+6. Self-hosting.
 
 Follow [`ROADMAP.md`](../ROADMAP.md) for the current state.
 

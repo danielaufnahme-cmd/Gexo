@@ -11,7 +11,7 @@ the Gexo Virtual Machine (GVM).
 
 The current version is 0.0.1 (alpha). Not part of the language yet:
 arrays, classes, a standard library, imports (only `import gexo.zen;`),
-`break` / `continue`, `char` and `const`.
+`char` and `const`.
 
 ## Execution Model
 
