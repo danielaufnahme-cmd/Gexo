@@ -12,7 +12,7 @@ The goal of Gexo is to provide a simple, readable syntax while still being suita
 
 ## Project Status
 
-> !NOTE
+> [!NOTE]
 > Why so many commits on Dec 11–12? Gexo has been in development since September 2026 (see the devlog). Much of that work sat
 > locally uncommited so i committed it on that day
 
