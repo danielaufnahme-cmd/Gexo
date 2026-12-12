@@ -1,0 +1,65 @@
+# Runs every test on Linux, macOS and Windows for each push and pull request.
+# The release workflow calls it too, so nothing is published without passing.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gvm
+
+      - name: Git identity (the update/get tests make commits)
+        run: |
+          git config --global user.name "gexo-ci"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+
+      - name: SQLite headers (for the C import tests; they skip without it)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y libsqlite3-dev
+
+      - name: Build the GVM
+        run: cargo build --release --manifest-path gvm/Cargo.toml
+
+      - name: Rust tests
+        working-directory: gvm
+        run: cargo test --release --workspace
+
+      - name: Compiler and GVM tests
+        run: |
+          status=0
+          for t in tests/test_*.py; do
+            echo "::group::$t"
+            python "$t" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Hello world
+        run: python gexo.py run examples/hello.gx
