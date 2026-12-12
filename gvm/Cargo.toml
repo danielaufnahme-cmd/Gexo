@@ -3,7 +3,7 @@ name = "gvm"
 version = "0.1.0"
 edition = "2021"
 description = "The Gexo Virtual Machine: runs .gxb bytecode made by the Gexo compiler"
-license = "Apache-2.0"
+license = "MIT"
 
 [[bin]]
 name = "gvm"

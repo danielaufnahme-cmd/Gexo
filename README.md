@@ -309,7 +309,7 @@ Before contributing major changes, please open an issue to discuss the proposed 
 
 ## License
 
-Gexo is licensed under the Apache License 2.0.
+Gexo is licensed under the MIT License.
 
 See the `LICENSE` file for the complete license text.
 
