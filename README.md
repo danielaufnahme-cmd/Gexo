@@ -1,26 +1,30 @@
 # Gexo
 
-> Gexo was called Geonex until December 2026. Website: https://getgexo.dev
+> Gexo was called Geonex until December 2026. Website: <https://getgexo.dev>
 
 > [!NOTE]
 > this project is made by me only me danielaufnahme-cmd
 > the other account geonixsoftware is my seconde account
 
-Gexo is a programming language designed to combine the readability of Python with the structure and performance-oriented design of languages such as Java and C++.
+Gexo is a programming language designed to combine readability with the structure and performance-oriented design of languages such as Java and C++.
 
 The goal of Gexo is to provide a simple, readable syntax while still being suitable for building real software.
 
 ## Project Status
 
+> !NOTE
+> Why so many commits on Dec 11–12? Gexo has been in development since September 2026 (see the devlog). Much of that work sat
+> locally uncommited so i committed it on that day
+
 Gexo is at version `0.0.1`, channel **alpha** (`gexo version` shows what you have). Versions are `X.Y.Z`, each number 0 to 99: `0.0.x` is alpha, `0.x` is beta, `1.x` and up is release. The version is set in one place, `pyproject.toml`.
 
-`gexo run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The compiler (lexer, parser, AST, semantic analysis, optimizer, code generator) is written in Python. The GVM is written in Rust: a typed register machine that checks every program before it runs (bytecode version 5, with a load-time verifier). By default it translates the program to machine code with a [Cranelift](https://cranelift.dev) JIT. If that is not possible it falls back to a fast interpreter, then to a fully checked one (`GVM_MODE=jit|interp|fast|checked` picks one by hand). `gexo build --native file.gx` makes a standalone executable.
+`gexo run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The compiler (lexer, parser, AST, semantic analysis, optimizer, code generator) is written in Python. The GVM is written in Rust: a typed register machine that checks every program before it runs (bytecode version 6, with a load-time verifier). By default it translates the program to machine code with a [Cranelift](https://cranelift.dev) JIT. If that is not possible it falls back to a fast interpreter, then to a fully checked one (`GVM_MODE=jit|interp|fast|checked` picks one by hand). `gexo build --native file.gx` makes a standalone executable.
 
 Errors look like those of Rust and Elm: the source line, a caret under the mistake, and a `help:` line. This is true for compile errors and for runtime errors, which also show the calls that led there.
 
-**Try Gexo in your browser: https://getgexo.dev/playground/** (the online playground is still being built, so it may not be online yet).
+**Try Gexo in your browser: <https://getgexo.dev/playground/>** (the online playground is still being built, so it may not be online yet).
 
-Not implemented yet: arrays, classes / objects, a standard library, real imports (only `import gexo.zen;` works), `break` / `continue`, `char`, `const`, and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
+Not implemented yet: Python imports and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
 
 This project is not production-ready yet.
 
@@ -28,22 +32,22 @@ This project is not production-ready yet.
 
 The GVM runs programs as machine code, so number-heavy programs run about as fast as Java and C. Whole process, start-up included, best of 7 runs on one pinned core of an AMD Ryzen 9 7900X:
 
-| Benchmark | Gexo (JIT, default) | Gexo native exe | Gexo interpreter | Python 3.14 | C (`gcc -O2`) | Java 17 |
-|---|---|---|---|---|---|---|
-| `fib(32)`, 7 million calls | 0.013 s | 0.012 s | 0.052 s | 0.168 s | 0.003 s | 0.033 s |
-| 50 million loop rounds | 0.037 s | 0.030 s | 0.194 s | 2.121 s | 0.035 s | 0.064 s |
-| 10 million rounds of float maths | 0.015 s | 0.014 s | 0.083 s | 1.016 s | 0.013 s | 0.055 s |
+| Benchmark                        | Gexo (JIT, default) | Gexo native exe | Gexo interpreter | Python 3.14 | C (`gcc -O2`) | Java 17 |
+| -------------------------------- | ------------------- | --------------- | ---------------- | ----------- | ------------- | ------- |
+| `fib(32)`, 7 million calls       | 0.013 s             | 0.012 s         | 0.052 s          | 0.168 s     | 0.003 s       | 0.033 s |
+| 50 million loop rounds           | 0.037 s             | 0.030 s         | 0.194 s          | 2.121 s     | 0.035 s       | 0.064 s |
+| 10 million rounds of float maths | 0.015 s             | 0.014 s         | 0.083 s          | 1.016 s     | 0.013 s       | 0.055 s |
 
 The interpreter is the fallback, and it is still 3 to 12 times faster than Python on these programs. `fib` is slower than C because C turns part of the recursion into a loop. More benchmarks and how to measure them: [Gexo compared to Python, Java and C++](docs/compared-to-other-languages.md#speed) and [How it works](docs/how-it-works.md).
 
 ## Documentation
 
-* **Documentation:** [`docs/README.md`](docs/README.md) (getting started, tutorial, language reference, command line and internals)
-* **Website:** https://getgexo.dev
-* **Playground:** https://getgexo.dev/playground/ (in progress)
-* **Roadmap:** [`ROADMAP.md`](ROADMAP.md)
-* **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
-* **Devlog:** [`docs/devlog/`](docs/devlog/README.md) (what I worked on, day by day)
+- **Documentation:** [`docs/README.md`](docs/README.md) (getting started, tutorial, language reference, command line and internals)
+- **Website:** <https://getgexo.dev>
+- **Playground:** <https://getgexo.dev/playground/> (in progress)
+- **Roadmap:** [`ROADMAP.md`](ROADMAP.md)
+- **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
+- **Devlog:** [`docs/devlog/`](docs/devlog/README.md) (what I worked on, day by day)
 
 ## Updating
 
@@ -53,32 +57,35 @@ Run `gexo update` for the newest release, `gexo update --beta` for the newest be
 
 What works today:
 
-* Integer, floating-point, string and boolean values
-* Variable declarations with a value (`int age = 14;`) or without (`int x;`, which gets a default value)
-* Assignments (`age = 15;`) and compound assignments (`+=` `-=` `*=` `/=`)
-* `++` and `--` as statements
-* Unary minus (`int z = -5;`)
-* Arithmetic operators: `+` `-` `*` `/` `%`
-* Comparison operators: `==` `!=` `<` `>` `<=` `>=`
-* Logical operators: `&&` `||` `!`
-* Operator precedence and parentheses
-* `if` / `else if` / `else`
-* `while`
-* `for` (`for (int i = 0; i < 10; i++)`)
-* `print` and `println`
-* Function declarations with an explicit return type (including `void`) and typed parameters
-* `return` with a value, and `return;` in `void` functions
-* Function calls as statements and inside expressions (`add(5, 10);`, `int r = add(5, 10);`)
-* `global` variables
-* Type checking and semantic checks (undefined names, argument count and types, return types, duplicate declarations)
-* Block scope
-* Runtime errors (division by zero, integer overflow, too-deep recursion) that show file, line, column, the source line and the calls that led there
-* A compiler optimizer: constant folding, inlining of small functions and dead-code removal
-* Machine-code execution (Cranelift JIT) and standalone executables (`gexo build --native`)
-* `//` and `/* */` comments
-* Line and column information for tokens
-* Rust/Elm-style compile errors: source line, caret, notes and `help:` suggestions
-* `import gexo.zen;` (the only import so far)
+- Integer, floating-point, string and boolean values
+- Variable declarations with a value (`int age = 14;`) or without (`int x;`, which gets a default value)
+- Assignments (`age = 15;`) and compound assignments (`+=` `-=` `*=` `/=`)
+- `++` and `--` as statements
+- Unary minus (`int z = -5;`)
+- Arithmetic operators: `+` `-` `*` `/` `%`
+- Comparison operators: `==` `!=` `<` `>` `<=` `>=`
+- Logical operators: `&&` `||` `!`
+- Operator precedence and parentheses
+- `if` / `else if` / `else`
+- `while`
+- `for` (`for (int i = 0; i < 10; i++)`)
+- `break` and `continue`, `const` constants and the `char` type (`'a'`)
+- Arrays: `int[] xs = [1, 2, 3];`, `new int[n]`, `xs[i]`, `len(xs)`, `xs.push(v)`, `xs.pop()`, `for (int x : xs)`, arrays of arrays, freed by a garbage collector
+- Classes and objects: `class Point { int x; int y; Point(int x, int y) { ... } int sum() { ... } }`, `new Point(1, 2)`, `p.x`, `p.sum()`, `this`, `null`, objects in arrays, fields, globals, parameters and modules (`new shapes.Circle(1.0)`), linked lists and trees; freed by the same garbage collector (see [Classes](docs/reference/classes.md))
+- `print` and `println`
+- Function declarations with an explicit return type (including `void`) and typed parameters
+- `return` with a value, and `return;` in `void` functions
+- Function calls as statements and inside expressions (`add(5, 10);`, `int r = add(5, 10);`)
+- `global` variables
+- Type checking and semantic checks (undefined names, argument count and types, return types, duplicate declarations)
+- Block scope
+- Runtime errors (division by zero, integer overflow, too-deep recursion) that show file, line, column, the source line and the calls that led there
+- A compiler optimizer: constant folding, inlining of small functions and dead-code removal
+- Machine-code execution (Cranelift JIT) and standalone executables (`gexo build --native`)
+- `//` and `/* */` comments
+- Line and column information for tokens
+- Rust/Elm-style compile errors: source line, caret, notes and `help:` suggestions
+- `import math;`, `import utils;` (modules and a standard library), and `import gexo.zen;`
 
 Example:
 
@@ -95,7 +102,7 @@ These are the decisions that have been made for the language so far. Items marke
 
 ### Variables
 
-Every variable has a fixed declared type: `int`, `float`, `string` or `bool`.
+Every variable has a fixed declared type: `int`, `float`, `string`, `bool` or `char` (one character, like `'a'`). `const int MAX = 10;` declares a constant.
 
 A variable does not have to be given a value when it is declared.
 
@@ -193,6 +200,24 @@ if (count) { }   // error: count is an int, not a bool
 
 Non-boolean conditions are rejected by type checking.
 
+### Classes
+
+Classes are written like Java's: fields, one constructor with the class's name, and methods. Inside a method, fields and other methods can be used by their bare names, or through `this`. Objects are references (`==` means the same object), and a class-typed variable can hold `null`.
+
+```java
+class Point {
+    int x;
+    int y;
+    Point(int x, int y) { this.x = x; this.y = y; }
+    int sum() { return x + y; }
+}
+Point p = new Point(1, 2);
+println(p.sum());   // 3
+println(p);         // Point{x: 1, y: 2}
+```
+
+There is no inheritance yet. See [Classes](docs/reference/classes.md).
+
 ### Imports
 
 Gexo will support several kinds of imports. Each import ends with a semicolon.
@@ -205,31 +230,28 @@ import py.math;         // Python module, through the py namespace
 
 More data formats (and Python libraries such as `py.numpy` or `py.pandas`) may be supported later. How Python code is run from Gexo has not been decided yet.
 
-* Imports: **not implemented yet**. The one exception is the hidden `import gexo.zen;`, which prints the Zen of Gexo. Any other import is an error ("Gexo has no imports"), and the `gexo.` name is reserved for official modules.
+- Imports: `import math;` loads a standard module (`math`, `strings`, `files`, `io`), `import utils;` / `import lib.utils;` load your own files, used as `utils.add(1, 2)` (see docs/reference/modules.md and docs/reference/stdlib.md). The hidden `import gexo.zen;` prints the Zen of Gexo, and the `gexo.` name is reserved for official modules.
 
 ### Planned for later
 
 These are intentionally not part of the language yet:
 
-* `const`
-* Arrays
-* `char`
-* Objects / classes (the keyword has not been chosen)
-* Interoperability with languages other than Python
+- Inheritance, interfaces, static members, access modifiers (`public`, `private`), generics, operator overloading and method overloading for classes
+- Interoperability with languages other than Python
 
 ## Language Goals
 
 Gexo is being designed with the following goals:
 
-* Readable syntax
-* Simple language design
-* Predictable behavior
-* Good performance
-* Automatic memory management
-* A useful standard library
-* Cross-platform support
-* Interoperability with existing libraries where practical
-* A language and toolchain that can eventually become largely self-hosted
+- Readable syntax
+- Simple language design
+- Predictable behavior
+- Good performance
+- Automatic memory management
+- A useful standard library
+- Cross-platform support
+- Interoperability with existing libraries where practical
+- A language and toolchain that can eventually become largely self-hosted
 
 ## Example
 
@@ -267,7 +289,7 @@ The development process, and where each stage lives:
 8. Tooling (the `gexo` command exists; formatter, packages and editor support do not)
 9. Self-hosting
 
-Garbage collection is not needed yet: values are numbers, booleans and strings, and the GVM (written in Rust) frees each string when nothing uses it anymore. A garbage collector is planned for when arrays and classes arrive.
+Strings are freed as soon as nothing uses them (reference counting). Arrays are freed by a tracing garbage collector in the GVM, in every engine, so cycles (an object that refers back to itself, a doubly linked list) are freed too. Objects use the same heap and collector. See [Arrays](docs/reference/arrays.md) and [Classes](docs/reference/classes.md).
 
 The long-term goal is to write the compiler in Gexo itself, while the GVM stays in a low-level language (like `javac` and the JVM).
 
@@ -359,33 +381,34 @@ Gexo is experimental software and is provided for development and educational pu
 
 A short summary. See [`ROADMAP.md`](ROADMAP.md) for the full roadmap.
 
-* [x] Initial lexer
-* [x] Token types
-* [x] Basic value parsing
-* [x] Expression parsing
-* [x] Assignment parsing
-* [x] `if` / `else`
-* [x] `while`
-* [x] `for`
-* [x] Functions
-* [x] Function calls
-* [x] `global` variables
-* [ ] Imports
-* [x] Complete parser
-* [x] Abstract Syntax Tree
-* [x] Semantic analysis
-* [x] Type checking
-* [x] Code generation
-* [x] Runtime / virtual machine (GVM in Rust, register machine)
-* [x] Optimizer
-* [x] Machine-code JIT and native executables
-* [x] Rust/Elm-style compile and runtime errors
-* [x] Versions, `gexo update` and `gexo get`
-* [ ] Online playground (in progress)
-* [ ] Arrays
-* [ ] `break` and `continue`
-* [ ] Standard library
-* [ ] Self-hosting
+- [x] Initial lexer
+- [x] Token types
+- [x] Basic value parsing
+- [x] Expression parsing
+- [x] Assignment parsing
+- [x] `if` / `else`
+- [x] `while`
+- [x] `for`
+- [x] Functions
+- [x] Function calls
+- [x] `global` variables
+- [x] Imports (modules; Python imports planned)
+- [x] Complete parser
+- [x] Abstract Syntax Tree
+- [x] Semantic analysis
+- [x] Type checking
+- [x] Code generation
+- [x] Runtime / virtual machine (GVM in Rust, register machine)
+- [x] Optimizer
+- [x] Machine-code JIT and native executables
+- [x] Rust/Elm-style compile and runtime errors
+- [x] Versions, `gexo update` and `gexo get`
+- [ ] Online playground (in progress)
+- [x] `break` and `continue`, `const`, `char`
+- [x] Arrays and a garbage collector
+- [x] Classes and objects (no inheritance yet)
+- [x] Standard library (`math`, `strings`, `files`, `io`)
+- [ ] Self-hosting
 
 ## About
 
