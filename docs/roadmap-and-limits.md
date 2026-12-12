@@ -51,7 +51,7 @@ These behave in ways you should know about.
 
 ## Where Gexo is going
 
-The language aims to combine the readability of Python with the structure of Java and C++. Planned steps, roughly in order:
+The language aims to combine readability with the structure of Java and C++. Planned steps, roughly in order:
 
 1. `break` and `continue`.
 2. Arrays, with a garbage collector in the GVM.

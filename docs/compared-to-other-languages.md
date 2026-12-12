@@ -2,7 +2,7 @@
 
 How Gexo is like the languages it learns from, and where it is different.
 
-Gexo takes **Python's readability** and **Java's and C++'s structure**: fixed types, braces and semicolons. If you know one of those languages, this page shows what will feel familiar and what will surprise you.
+Gexo aims for **readability** with **Java's and C++'s structure**: fixed types, braces and semicolons. If you know one of those languages, this page shows what will feel familiar and what will surprise you.
 
 ## At a glance
 
