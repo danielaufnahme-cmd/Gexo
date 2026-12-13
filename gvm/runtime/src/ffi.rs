@@ -5,6 +5,13 @@ use core::cell::UnsafeCell;
 
 use super::*;
 
+// The standard library's builtins (`strings.upper`, `files.read`, ...).
+mod stdlib;
+pub use stdlib::*;
+// C functions (`import c.sqlite3;`) and the module `c`.
+mod c_calls;
+pub use c_calls::*;
+
 // ------------------------------------------------------------------ libc
 
 #[allow(non_camel_case_types)]
@@ -231,6 +238,20 @@ pub unsafe extern "C" fn gx_str_append(s: *mut GxStr, b: *const GxStr) -> *mut G
     p
 }
 
+/// The one-character string of the char with code point `c`, owned (rc 1).
+/// Null if `c` is not a Unicode scalar value (the caller reports the error).
+#[no_mangle]
+pub unsafe extern "C" fn gx_str_from_char(c: i64) -> *mut GxStr {
+    let Some(ch) = u32::try_from(c).ok().and_then(char::from_u32) else {
+        return core::ptr::null_mut();
+    };
+    let mut buf = [0u8; 4];
+    let bytes = ch.encode_utf8(&mut buf).as_bytes();
+    let p = str_alloc(bytes.len(), bytes.len());
+    core::ptr::copy_nonoverlapping(bytes.as_ptr(), (p as *mut u8).add(STR_HEADER), bytes.len());
+    p
+}
+
 /// `a == b` for strings (1 or 0).
 #[no_mangle]
 pub unsafe extern "C" fn gx_str_eq(a: *const GxStr, b: *const GxStr) -> i8 {
@@ -424,3 +445,16 @@ pub extern "C" fn gx_error(code: i32, site: u32, depth: i64) -> ! {
 pub unsafe extern "C" fn gx_error_str(msg: *const GxStr, site: u32, depth: i64) -> ! {
     error_at(str_bytes(msg), site, depth)
 }
+
+// Arrays and their garbage collector.
+#[path = "array.rs"]
+mod array;
+pub use array::*;
+// Objects: classes, `new`, `null` (on the same heap as arrays).
+#[path = "object.rs"]
+mod object;
+pub use object::*;
+// Python imports (`import py.math;`): CPython, loaded at run time.
+#[path = "pyffi.rs"]
+mod pyffi;
+pub use pyffi::*;
