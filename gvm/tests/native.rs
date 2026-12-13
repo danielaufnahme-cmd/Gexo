@@ -98,7 +98,7 @@ macro_rules! programs {
                 let p = entry.unwrap().path();
                 if p.extension().is_some_and(|e| e == "gx") {
                     let stem = p.file_stem().unwrap().to_string_lossy().to_string();
-                    assert!(listed.contains(&stem.as_str()), "{stem}.gx is not in the programs! list");
+                    assert!(listed.contains(&stem.as_str()) || stem == "c_sqlite", "{stem}.gx is not in the programs! list");
                 }
             }
         }
@@ -106,9 +106,11 @@ macro_rules! programs {
 }
 
 programs!(
+    break_continue,
     call_depth_exceeded,
     call_depth_ok,
     calls,
+    chars,
     compare_branch,
     counting_overflow,
     div_zero,
@@ -119,6 +121,7 @@ programs!(
     hello,
     infinite_recursion,
     int_arith,
+    invalid_char,
     loops,
     mod_zero,
     mod_zero_k,
@@ -127,24 +130,87 @@ programs!(
     overflow_mul,
     overflow_neg,
     overflow_sub,
+    stdlib,
     strings,
+    arrays,
+    array_strings,
+    array_index_error,
+    array_pop_empty,
+    array_gc_stress,
+    mixed_features,
+    objects,
+    object_null,
+    object_gc_stress,
+    python_basics,
+    python_error,
+    c_libm,
+    c_int_range,
+    c_extern,
 );
+
+/// SQLite through `import c.sqlite3;` in every engine; skipped where the
+/// library is not installed.
+#[test]
+fn c_sqlite() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let python = std::env::var("GEXO_PYTHON").unwrap_or_else(|_| "python3".to_string());
+    let found = Command::new(python)
+        .args(["-c", "import sys; sys.path.insert(0, sys.argv[1]); from compiler import c_imports; c_imports.find_library('sqlite3')"])
+        .arg(root)
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !found {
+        eprintln!("c_sqlite skipped: the C library sqlite3 is not installed");
+        return;
+    }
+    every_mode("c_sqlite");
+}
 
 /// Refcounting in compiled code is balanced: every heap string is freed by
 /// the end.
 #[cfg(feature = "native")]
 #[test]
 fn strings_do_not_leak() {
-    for name in ["strings", "globals", "calls", "hello"] {
+    for name in [
+        "strings", "globals", "calls", "hello", "chars", "stdlib", "arrays", "array_strings", "array_gc_stress",
+        "mixed_features", "objects", "object_gc_stress", "c_libm", "c_extern",
+    ] {
         let output = gvm().arg(compiled(name)).env("GVM_MODE", "jit").env("GVM_LIVE_STRINGS", "1").output().unwrap();
         assert_eq!(String::from_utf8_lossy(&output.stderr), "live strings: 0\n", "{name}");
+    }
+}
+
+/// The garbage collector keeps memory bounded: array_gc_stress makes 300000
+/// arrays (about 160 MB in all), object_gc_stress 400000 objects in cycles
+/// (each pair points at each other) with strings and arrays in them, but at
+/// most a few MB are alive at once, in the interpreters and in compiled code
+/// (where the roots are the shadow stack, see runtime/src/array.rs).
+#[test]
+fn garbage_is_collected() {
+    for (name, mode) in ["array_gc_stress", "object_gc_stress"]
+        .into_iter()
+        .flat_map(|name| ["checked", "fast", "jit"].map(|mode| (name, mode)))
+    {
+        let gxb = compiled(name);
+        if mode == "jit" && cfg!(not(feature = "native")) {
+            continue;
+        }
+        let output = gvm().arg(&gxb).env("GVM_MODE", mode).env("GVM_GC_STATS", "1").output().unwrap();
+        let stats = String::from_utf8_lossy(&output.stderr).to_string();
+        let words: Vec<&str> = stats.split_whitespace().collect();
+        // "gc: N collections, peak B bytes"
+        assert!(words.len() >= 6 && words[0] == "gc:", "{name} {mode}: {stats}");
+        let collections: u64 = words[1].parse().unwrap();
+        let peak: u64 = words[4].parse().unwrap();
+        assert!(collections > 10, "{name} {mode}: {stats}");
+        assert!(peak < 8_000_000, "{name} {mode}: {stats}");
     }
 }
 
 #[cfg(feature = "native")]
 /// Hand-written bytecode that adds a string to an int: `verify` refuses it,
 /// so it cannot be compiled.
-const BADLY_TYPED: &str = r#"{"format": "gxb", "version": 5, "functions": {"<main>": {"params": [], "locals": [],
+const BADLY_TYPED: &str = r#"{"format": "gxb", "version": 7, "functions": {"<main>": {"params": [], "locals": [],
     "registers": 3, "code": [["LOAD_CONST", [0, 1]], ["PRINTLN", 0], ["LOAD_CONST", [1, "x"]],
     ["ADD_INT", [2, 0, 1]], ["HALT", null]]}}}"#;
 

@@ -24,7 +24,7 @@ mod tests {
     /// Objects can be made without linking.
     #[test]
     fn object_file_is_native_format() {
-        let text = r#"{"format": "gxb", "version": 5, "functions": {"<main>": {"params": [], "locals": [],
+        let text = r#"{"format": "gxb", "version": 7, "functions": {"<main>": {"params": [], "locals": [],
             "registers": 1, "code": [["LOAD_CONST", [0, "hi"]], ["PRINTLN", 0], ["HALT", null]]}}}"#;
         let program = crate::load(text, "test").unwrap();
         let analysis = crate::verify::analyze(&program).unwrap();

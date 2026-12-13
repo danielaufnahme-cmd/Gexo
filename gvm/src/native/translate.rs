@@ -30,6 +30,7 @@
 //! | B     | bool         | `i8` (0 or 1) |
 //! | F     | float        | `f64` |
 //! | S     | string       | pointer to a refcounted `GxStr` (null = never written) |
+//! | A     | array, object, `null` | pointer to a `GxArr` (runtime `array.rs`, `object.rs`; a null pointer = never written) |
 //!
 //! An instruction that copies a value without knowing its exact type (`MOVE`,
 //! `RETURN`, globals, parameters) copies every class the type set allows.
@@ -44,6 +45,23 @@
 //! loads them back afterwards, because only called functions can see them
 //! there. Ownership of a string global moves with it into the slot and back.
 //!
+//! Arrays are garbage collected (runtime `array.rs`). Roots in compiled
+//! code: a function whose registers may hold arrays pushes a shadow-stack
+//! frame (a stack slot `[prev, count, one slot per array register]`) onto
+//! `gx_shadow_top` on entry and pops it on return, and every write of an A
+//! variable is also stored into its slot. So whenever a call might collect,
+//! the slots hold every array a running function still has. `<main>`
+//! registers the A slots of `gx_globals` as roots too. Element reads and
+//! writes are inline (kind check, bounds check, load/store); allocation,
+//! `push`, `pop` and printing call the runtime.
+//!
+//! Objects are A values too (a `GxArr` of kind `ARR_OBJ`, the same roots
+//! and collector). Each class is a read-only data object laid out as the
+//! runtime reads it (`gexo_rt::CLASS_KINDS_OFFSET`); a field read or write
+//! compares the object's class pointer with the expected class's address
+//! (which also catches `null`, the runtime's `gx_null_obj`, and arrays)
+//! and then loads or stores the slot inline.
+//!
 //! Errors: a cold block per failing instruction calls the runtime's
 //! `gx_error(code, site, depth)`, which prints `Runtime error: ...` after
 //! the output so far and exits 1. Nothing unwinds through compiled code.
@@ -54,15 +72,28 @@
 
 use std::collections::HashMap;
 
+// Python instructions (`PY_*`).
+#[path = "translate_py.rs"]
+mod translate_py;
+
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Signature, TrapCode, Type, Value};
+use cranelift_codegen::ir::{
+    types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, TrapCode, Type, Value,
+};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 
 use crate::fast::{self, Op};
-use crate::verify::{Analysis, BOOL, FLOAT, INT, NULL, STR};
+use crate::verify::{Analysis, ARR, BOOL, FLOAT, INT, NULL, STR};
 use crate::{Instr, Program, Reg, MAX_FRAMES, NO_REGISTER};
-use gexo_rt::{ERR_CALL_DEPTH, ERR_DIV_ZERO, ERR_OVERFLOW, IMMORTAL, NO_SITE};
+// C functions (`C_CALL`).
+#[path = "c_calls.rs"]
+mod c_calls;
+
+use gexo_rt::{
+    ARR_BOOL, ARR_CLASS_OFFSET, ARR_DATA_OFFSET, ARR_FLOAT, ARR_INT, ARR_KIND_OFFSET, ARR_LEN_OFFSET, ARR_STR, CLASS_CHAR,
+    ERR_CALL_DEPTH, ERR_DIV_ZERO, ERR_INVALID_CHAR, ERR_OVERFLOW, IMMORTAL, NO_SITE,
+};
 
 /// The class of a value: which Cranelift variable of a register holds it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -71,9 +102,12 @@ enum Class {
     B = 1,
     F = 2,
     S = 3,
+    A = 4,
 }
 
-const CLASSES: [Class; 4] = [Class::W, Class::B, Class::F, Class::S];
+const CLASSES: [Class; 5] = [Class::W, Class::B, Class::F, Class::S, Class::A];
+/// Number of classes: a register has up to this many variables.
+const NCLASSES: usize = 5;
 
 /// The classes a value of these types can be in, in a fixed order.
 fn classes(types: u8) -> impl Iterator<Item = Class> {
@@ -84,6 +118,7 @@ fn classes(types: u8) -> impl Iterator<Item = Class> {
                 Class::B => BOOL,
                 Class::F => FLOAT,
                 Class::S => STR,
+                Class::A => ARR,
             }
             != 0
     })
@@ -94,7 +129,7 @@ fn has(types: u8, class: Class) -> bool {
 }
 
 /// Bytes per global in `gx_globals`: one slot per class.
-const GLOBAL_SIZE: i32 = 32;
+const GLOBAL_SIZE: i32 = 40;
 
 /// Runtime functions declared in one module.
 struct Rt {
@@ -109,10 +144,25 @@ struct Rt {
     concat: FuncId,
     append: FuncId,
     str_eq: FuncId,
+    str_from_char: FuncId,
     float_mod: FuncId,
     error: FuncId,
     error_str: FuncId,
     exit: FuncId,
+    arr_new: FuncId,
+    arr_lit: FuncId,
+    arr_push: FuncId,
+    arr_pop: FuncId,
+    arr_print: FuncId,
+    arr_globals: FuncId,
+    arr_index_error: FuncId,
+    arr_kind_error: FuncId,
+    obj_new: FuncId,
+    obj_error: FuncId,
+    /// `gx_null_obj`, the `null` object.
+    null_obj: DataId,
+    /// `gx_shadow_top`, the innermost shadow-stack frame.
+    shadow_top: DataId,
     /// `gx_call_sites`, the runtime's table of call sites per depth.
     call_sites: DataId,
 }
@@ -155,6 +205,28 @@ fn literal<M: Module>(m: &mut M, text: &str) -> Result<DataId, String> {
     Ok(id)
 }
 
+/// A class as the runtime reads it (see `gexo_rt::CLASS_KINDS_OFFSET`), in
+/// read-only data. Its address is the class's identity.
+fn class_data<M: Module>(m: &mut M, class: &crate::ClassInfo) -> Result<DataId, String> {
+    let id = m.declare_anonymous_data(false, false).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(class.fields.len() as u32).to_ne_bytes());
+    bytes.extend_from_slice(&(class.name.len() as u32).to_ne_bytes());
+    for f in &class.fields {
+        bytes.push(f.kind | if f.chars { CLASS_CHAR } else { 0 });
+    }
+    bytes.extend_from_slice(class.name.as_bytes());
+    for f in &class.fields {
+        bytes.extend_from_slice(&(f.name.len() as u32).to_ne_bytes());
+        bytes.extend_from_slice(f.name.as_bytes());
+    }
+    let mut desc = DataDescription::new();
+    desc.define(bytes.into_boxed_slice());
+    desc.set_align(8);
+    m.define_data(id, &desc).map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
 /// Translates every function of `program` that can run into `module`
 /// (declares and defines them). The caller then finalizes (JIT) or emits
 /// (AOT).
@@ -174,10 +246,25 @@ pub fn translate<M: Module>(module: &mut M, program: &Program, analysis: &Analys
         concat: import(module, "gx_str_concat", &[ptr, ptr], Some(ptr))?,
         append: import(module, "gx_str_append", &[ptr, ptr], Some(ptr))?,
         str_eq: import(module, "gx_str_eq", &[ptr, ptr], Some(i8t))?,
+        str_from_char: import(module, "gx_str_from_char", &[i64t], Some(ptr))?,
         float_mod: import(module, "gx_float_mod", &[f64t, f64t], Some(f64t))?,
         error: import(module, "gx_error", &[i32t, i32t, i64t], None)?,
         error_str: import(module, "gx_error_str", &[ptr, i32t, i64t], None)?,
         exit: import(module, "gx_exit", &[], None)?,
+        arr_new: import(module, "gx_arr_new", &[i64t, i64t, i64t, i32t, i64t], Some(ptr))?,
+        arr_lit: import(module, "gx_arr_lit", &[i64t, i64t, ptr], Some(ptr))?,
+        arr_push: import(module, "gx_arr_push", &[ptr, i64t, i64t, i32t, i64t], None)?,
+        arr_pop: import(module, "gx_arr_pop", &[ptr, i64t, i32t, i64t], Some(i64t))?,
+        arr_print: import(module, "gx_arr_print", &[ptr, i32t], None)?,
+        arr_globals: import(module, "gx_arr_globals", &[ptr, i64t, i64t], None)?,
+        arr_index_error: import(module, "gx_arr_index_error", &[i64t, i64t, i32t, i64t], None)?,
+        arr_kind_error: import(module, "gx_arr_kind_error", &[i32t, i32t, i64t], None)?,
+        obj_new: import(module, "gx_obj_new", &[ptr], Some(ptr))?,
+        obj_error: import(module, "gx_obj_error", &[ptr, i32t, i32t, i64t], None)?,
+        null_obj: module.declare_data("gx_null_obj", Linkage::Import, false, false).map_err(|e| e.to_string())?,
+        shadow_top: module
+            .declare_data("gx_shadow_top", Linkage::Import, true, false)
+            .map_err(|e| e.to_string())?,
         call_sites: module
             .declare_data("gx_call_sites", Linkage::Import, true, false)
             .map_err(|e| e.to_string())?,
@@ -235,7 +322,40 @@ pub fn translate<M: Module>(module: &mut M, program: &Program, analysis: &Analys
         None
     };
 
-    let shared = Shared { rt, ids, strings, messages, globals, program, analysis, fast: &fast, ptr };
+    // The standard library builtins the program calls (runtime functions
+    // `gx_b_...`, see crate::builtins).
+    let mut builtin_ids: HashMap<u16, FuncId> = HashMap::new();
+    for f in &fast.functions {
+        for op in &f.code {
+            if let Op::Builtin { b, .. } = *op {
+                if let std::collections::hash_map::Entry::Vacant(slot) = builtin_ids.entry(b) {
+                    let entry = &crate::builtins::BUILTINS[b as usize];
+                    let mut params: Vec<Type> = entry.params.iter().map(|&t| builtin_type(t, ptr)).collect();
+                    params.extend([i32t, i64t]); // site, depth
+                    let ret = (entry.result != crate::builtins::Ty::Void).then(|| builtin_type(entry.result, ptr));
+                    slot.insert(import(module, entry.symbol, &params, ret)?);
+                }
+            }
+        }
+    }
+    let class_ids = program.classes.iter().map(|c| class_data(module, c)).collect::<Result<Vec<_>, _>>()?;
+    let py = translate_py::declare(module, program, &fast)?;
+    let c = c_calls::declare(module, program, &fast, ptr)?;
+    let shared = Shared {
+        rt,
+        ids,
+        strings,
+        messages,
+        globals,
+        program,
+        analysis,
+        fast: &fast,
+        ptr,
+        builtins: builtin_ids,
+        classes: class_ids,
+        py,
+        c,
+    };
     let tcfg = module.target_config();
     let mut ctx = module.make_context();
     let mut fbc = FunctionBuilderContext::new();
@@ -259,12 +379,27 @@ pub fn translate<M: Module>(module: &mut M, program: &Program, analysis: &Analys
     Ok(Translated { main, rt_start, rt_finish })
 }
 
+/// The class of a builtin's argument or result type.
+fn builtin_class(t: crate::builtins::Ty) -> Class {
+    use crate::builtins::Ty;
+    match t {
+        Ty::Float => Class::F,
+        Ty::Bool => Class::B,
+        Ty::Str => Class::S,
+        Ty::Int | Ty::Void => Class::W,
+    }
+}
+
+fn builtin_type(t: crate::builtins::Ty, ptr: Type) -> Type {
+    clif_type(builtin_class(t), ptr)
+}
+
 fn clif_type(c: Class, ptr: Type) -> Type {
     match c {
         Class::W => types::I64,
         Class::B => types::I8,
         Class::F => types::F64,
-        Class::S => ptr,
+        Class::S | Class::A => ptr,
     }
 }
 
@@ -279,6 +414,13 @@ struct Shared<'a> {
     analysis: &'a Analysis,
     fast: &'a fast::FastProgram,
     ptr: Type,
+    builtins: HashMap<u16, FuncId>,
+    /// Each class's data (`class_data`), by `Program::classes` index.
+    classes: Vec<DataId>,
+    /// The Python instructions' runtime calls and data (None: there are none).
+    py: Option<translate_py::PyRt>,
+    /// What C calls need (`c_calls.rs`).
+    c: c_calls::CShared,
 }
 
 struct FnTranslator<'a, M: Module> {
@@ -300,6 +442,10 @@ struct FnTranslator<'a, M: Module> {
     err_blocks: HashMap<(i32, u32), Block>,
     /// FuncRefs already imported into this function.
     refs: HashMap<FuncId, FuncRef>,
+    /// Shadow-stack frame: (its address, the previous top), if this
+    /// function holds arrays; and each array register's slot offset in it.
+    frame: Option<(Value, Value)>,
+    arr_slots: HashMap<Reg, i32>,
 }
 
 impl<'a, M: Module> FnTranslator<'a, M> {
@@ -311,13 +457,15 @@ impl<'a, M: Module> FnTranslator<'a, M> {
             s,
             function,
             is_main: function == s.program.main,
-            vars: vec![None; registers * 4],
+            vars: vec![None; registers * NCLASSES],
             str_regs: Vec::new(),
             depth: Value::from_u32(0), // set in translate()
             site: NO_SITE,
             call_slot: None,
             err_blocks: HashMap::new(),
             refs: HashMap::new(),
+            frame: None,
+            arr_slots: HashMap::new(),
         }
     }
 
@@ -341,7 +489,7 @@ impl<'a, M: Module> FnTranslator<'a, M> {
     }
 
     fn var(&mut self, r: Reg, c: Class) -> Variable {
-        let i = r as usize * 4 + c as usize;
+        let i = r as usize * NCLASSES + c as usize;
         if let Some(v) = self.vars[i] {
             return v;
         }
@@ -365,6 +513,24 @@ impl<'a, M: Module> FnTranslator<'a, M> {
             self.call(self.s.rt.decref, &[old]);
         } else {
             self.b.def_var(var, v);
+            if c == Class::A {
+                self.root(r, v);
+            }
+        }
+    }
+
+    /// Stores an array register's new value into its shadow-stack slot.
+    fn root(&mut self, r: Reg, v: Value) {
+        let (frame, _) = self.frame.expect("a function with array registers has a frame");
+        let offset = self.arr_slots[&r];
+        self.b.ins().store(MemFlagsData::trusted(), v, frame, offset);
+    }
+
+    /// Pops this function's shadow-stack frame (before it returns).
+    fn pop_frame(&mut self) {
+        if let Some((_, prev)) = self.frame {
+            let top = self.data(self.s.rt.shadow_top);
+            self.b.ins().store(MemFlagsData::trusted(), prev, top, 0);
         }
     }
 
@@ -432,10 +598,27 @@ impl<'a, M: Module> FnTranslator<'a, M> {
             let t = |r: Reg| state[r as usize];
             let written = match *instr {
                 Instr::Move { d, s } if t(s) & STR != 0 => Some(d),
-                Instr::LoadStr { d, .. } | Instr::Concat { d, .. } | Instr::ConcatK { d, .. } => Some(d),
+                Instr::LoadStr { d, .. }
+                | Instr::Concat { d, .. }
+                | Instr::ConcatK { d, .. }
+                | Instr::CharToString { d, .. } => Some(d),
+                Instr::ArrGet { d, kind: ARR_STR, .. }
+                | Instr::ArrPop { d, kind: ARR_STR, .. }
+                | Instr::ObjGet { d, kind: ARR_STR, .. } => Some(d),
                 Instr::GetGlobal { d, g } if summary.globals[g as usize] & STR != 0 => Some(d),
                 Instr::SetGlobal { g, s } if self.is_main && t(s) & STR != 0 => Some(g as Reg),
                 Instr::Call { function, d, .. } if d != NO_REGISTER && summary.returns[function as usize] & STR != 0 => {
+                    Some(d)
+                }
+                Instr::Builtin { b, d, .. }
+                    if d != NO_REGISTER && crate::builtins::BUILTINS[b as usize].result == crate::builtins::Ty::Str =>
+                {
+                    Some(d)
+                }
+                Instr::Py { d, info } if d != NO_REGISTER && s.program.py[info as usize].ret == gexo_rt::PY_T_STR => Some(d),
+                Instr::CCall { c, d, .. }
+                    if d != NO_REGISTER && s.program.c_functions[c as usize].result == gexo_rt::cffi::CType::Str =>
+                {
                     Some(d)
                 }
                 _ => None,
@@ -459,6 +642,39 @@ impl<'a, M: Module> FnTranslator<'a, M> {
         let params = self.b.block_params(entry).to_vec();
         self.depth = params[0];
 
+        // The shadow-stack frame: [prev, count, one slot per array register].
+        let arrays = &s.fast.functions[self.function].arrays;
+        if !arrays.is_empty() {
+            let size = 16 + 8 * arrays.len() as u32;
+            let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3));
+            let frame = self.b.ins().stack_addr(s.ptr, slot, 0);
+            let top = self.data(s.rt.shadow_top);
+            let prev = self.b.ins().load(s.ptr, MemFlagsData::trusted(), top, 0);
+            self.b.ins().store(MemFlagsData::trusted(), prev, frame, 0);
+            let count = self.b.ins().iconst(types::I64, arrays.len() as i64);
+            self.b.ins().store(MemFlagsData::trusted(), count, frame, 8);
+            let null = self.b.ins().iconst(s.ptr, 0);
+            for (k, &r) in arrays.iter().enumerate() {
+                let offset = 16 + 8 * k as i32;
+                self.b.ins().store(MemFlagsData::trusted(), null, frame, offset);
+                self.arr_slots.insert(r, offset);
+            }
+            self.b.ins().store(MemFlagsData::trusted(), frame, top, 0);
+            self.frame = Some((frame, prev));
+        }
+        if self.is_main && s.program.globals > 0 && s.analysis.summary.globals.iter().any(|t| t & ARR != 0) {
+            // The globals' array slots are roots.
+            let base = self.data(s.globals.expect("program has globals"));
+            let first = self.b.ins().iadd_imm_s(base, Class::A as i64 * 8);
+            let count = self.b.ins().iconst(types::I64, s.program.globals as i64);
+            let stride = self.b.ins().iconst(types::I64, GLOBAL_SIZE as i64);
+            self.call(s.rt.arr_globals, &[first, count, stride]);
+        }
+
+        if self.is_main {
+            self.py_start();
+        }
+
         // Parameters come in as block params, one per class.
         if !self.is_main {
             let mut next = 1;
@@ -466,6 +682,9 @@ impl<'a, M: Module> FnTranslator<'a, M> {
                 for c in classes(t) {
                     let var = self.var(i as Reg, c);
                     self.b.def_var(var, params[next]);
+                    if c == Class::A {
+                        self.root(i as Reg, params[next]);
+                    }
                     next += 1;
                 }
             }
@@ -589,6 +808,9 @@ impl<'a, M: Module> FnTranslator<'a, M> {
                     let v = self.b.ins().load(clif_type(c, self.s.ptr), MemFlagsData::trusted(), base, offset);
                     // Ownership of a string comes back with it: no refcounting.
                     self.b.def_var(var, v);
+                    if c == Class::A {
+                        self.root(g as Reg, v);
+                    }
                 } else {
                     let v = self.b.use_var(var);
                     self.b.ins().store(MemFlagsData::trusted(), v, base, offset);
@@ -796,6 +1018,23 @@ impl<'a, M: Module> FnTranslator<'a, M> {
                 let v = self.b.ins().fcvt_from_sint(types::F64, x);
                 self.set(d, F, v);
             }
+            Op::IntToChar { d, s } => {
+                // Valid: 0 <= x <= 0x10FFFF and not a surrogate (0xD800..=0xDFFF).
+                let x = self.get(s, W);
+                let too_big = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, x, 0x10FFFF);
+                let low = self.b.ins().iadd_imm_s(x, -0xD800);
+                let surrogate = self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, low, 0x800);
+                let bad = self.b.ins().bor(too_big, surrogate);
+                self.error_if(bad, ERR_INVALID_CHAR);
+                self.set(d, W, x);
+            }
+            Op::CharToString { d, s } => {
+                let x = self.get(s, W);
+                let v = self.call1(rt.str_from_char, &[x]);
+                let null = self.b.ins().icmp_imm_u(IntCC::Equal, v, 0);
+                self.error_if(null, ERR_INVALID_CHAR);
+                self.set(d, S, v);
+            }
 
             Op::Concat { d, a, b } => {
                 let (x, y) = (self.get(a, S), self.get(b, S));
@@ -853,9 +1092,10 @@ impl<'a, M: Module> FnTranslator<'a, M> {
                 self.set(d, B, v);
             }
             Op::EqWord { d, a, b } | Op::NeWord { d, a, b } => {
-                // Two bools (`fast::lower` makes these only for bools).
+                // Two bools, or two arrays (the same array).
                 let cc = if matches!(op, Op::EqWord { .. }) { IntCC::Equal } else { IntCC::NotEqual };
-                let (x, y) = (self.get(a, B), self.get(b, B));
+                let c = if t(a) == ARR { Class::A } else { B };
+                let (x, y) = (self.get(a, c), self.get(b, c));
                 let v = self.b.ins().icmp(cc, x, y);
                 self.set(d, B, v);
             }
@@ -988,9 +1228,32 @@ impl<'a, M: Module> FnTranslator<'a, M> {
                     }
                 }
             }
+            Op::Builtin { b, first, .. } => {
+                let Instr::Builtin { d, .. } = *instr else { unreachable!() };
+                let entry = &crate::builtins::BUILTINS[b as usize];
+                let mut args = Vec::with_capacity(entry.params.len() + 2);
+                for (i, &ty) in entry.params.iter().enumerate() {
+                    // Strings are only borrowed.
+                    args.push(self.get(first + i as Reg, builtin_class(ty)));
+                }
+                args.push(self.b.ins().iconst(types::I32, self.site as i64));
+                args.push(self.depth);
+                let id = self.s.builtins[&b];
+                let results = self.call(id, &args);
+                if entry.result != crate::builtins::Ty::Void {
+                    let c = builtin_class(entry.result);
+                    if d != NO_REGISTER {
+                        self.set(d, c, results[0]);
+                    } else if c == S {
+                        self.call(rt.decref, &[results[0]]);
+                    }
+                }
+            }
+            Op::CCall { c, first, .. } => self.c_call(instr, c, first)?,
             Op::Return { s, .. } | Op::ReturnStr { s, .. } | Op::ReturnBoth { s, .. } => {
                 if self.is_main {
                     self.release_strings(None);
+                    self.pop_frame();
                     self.b.ins().return_(&[]);
                     return Ok(true);
                 }
@@ -1002,6 +1265,7 @@ impl<'a, M: Module> FnTranslator<'a, M> {
                 }
                 // The returned string's reference goes to the caller.
                 self.release_strings(if has(types, S) { Some(s) } else { None });
+                self.pop_frame();
                 self.b.ins().return_(&values);
                 return Ok(true);
             }
@@ -1014,6 +1278,7 @@ impl<'a, M: Module> FnTranslator<'a, M> {
                         values.push(self.zero(c));
                     }
                 }
+                self.pop_frame();
                 self.b.ins().return_(&values);
                 return Ok(true);
             }
@@ -1037,6 +1302,10 @@ impl<'a, M: Module> FnTranslator<'a, M> {
                         let v = self.get(s, S);
                         self.call(rt.print_str, &[v, nl]);
                     }
+                    ARR => {
+                        let v = self.get(s, Class::A);
+                        self.call(rt.arr_print, &[v, nl]);
+                    }
                     _ => {
                         self.call(rt.print_none, &[nl]);
                     }
@@ -1048,6 +1317,7 @@ impl<'a, M: Module> FnTranslator<'a, M> {
             Op::Halt => {
                 if self.is_main {
                     self.release_strings(None);
+                    self.pop_frame();
                     self.b.ins().return_(&[]);
                 } else {
                     // Ends the whole program from inside a call.
@@ -1056,6 +1326,134 @@ impl<'a, M: Module> FnTranslator<'a, M> {
                 }
                 return Ok(true);
             }
+            Op::ArrNew { d, n, kind, inner } => {
+                let n = self.get(n, W);
+                let kind = self.b.ins().iconst(types::I64, kind as i64);
+                let inner = self.b.ins().iconst(types::I64, inner as i64);
+                let site = self.b.ins().iconst(types::I32, self.site as i64);
+                let v = self.call1(rt.arr_new, &[kind, inner, n, site, self.depth]);
+                self.set(d, Class::A, v);
+            }
+            Op::ArrLit { d, first, count, kind } => {
+                let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    8 * (count as u32).max(1),
+                    3,
+                ));
+                let values = self.b.ins().stack_addr(self.s.ptr, slot, 0);
+                for k in 0..count {
+                    let v = self.get(first + k, kind_class(kind));
+                    let w = self.as_word(v, kind);
+                    self.b.ins().store(MemFlagsData::trusted(), w, values, 8 * k as i32);
+                }
+                let kind = self.b.ins().iconst(types::I64, kind as i64);
+                let count = self.b.ins().iconst(types::I64, count as i64);
+                let v = self.call1(rt.arr_lit, &[kind, count, values]);
+                self.set(d, Class::A, v);
+            }
+            Op::ArrGetWord { d, a, i, kind } => {
+                let at = self.element(a, i, kind, gexo_rt::array_get_op(kind));
+                let v = self.b.ins().load(types::I64, MemFlagsData::trusted(), at, 0);
+                let v = self.word_as(v, kind);
+                self.set(d, kind_class(kind), v);
+            }
+            Op::ArrGetStr { d, a, i } => {
+                let at = self.element(a, i, ARR_STR, gexo_rt::array_get_op(ARR_STR));
+                let v = self.b.ins().load(self.s.ptr, MemFlagsData::trusted(), at, 0);
+                self.call(rt.incref, &[v]);
+                self.set(d, S, v);
+            }
+            Op::ArrSetWord { a, i, s, kind } => {
+                let at = self.element(a, i, kind, 5);
+                let v = self.get(s, kind_class(kind));
+                let w = self.as_word(v, kind);
+                self.b.ins().store(MemFlagsData::trusted(), w, at, 0);
+            }
+            Op::ArrSetStr { a, i, s } => {
+                let at = self.element(a, i, ARR_STR, 5);
+                let v = self.get(s, S);
+                self.call(rt.incref, &[v]);
+                let old = self.b.ins().load(self.s.ptr, MemFlagsData::trusted(), at, 0);
+                self.b.ins().store(MemFlagsData::trusted(), v, at, 0);
+                self.call(rt.decref, &[old]);
+            }
+            Op::ArrLen { d, a } => {
+                let x = self.get(a, Class::A);
+                let v = self.b.ins().load(types::I64, MemFlagsData::trusted(), x, ARR_LEN_OFFSET);
+                self.set(d, W, v);
+            }
+            Op::ArrPushWord { .. } | Op::ArrPushStr { .. } => {
+                let (a, s, kind) = match *op {
+                    Op::ArrPushWord { a, s, kind } => (a, s, kind),
+                    Op::ArrPushStr { a, s } => (a, s, ARR_STR),
+                    _ => unreachable!(),
+                };
+                let x = self.get(a, Class::A);
+                let v = self.get(s, kind_class(kind));
+                let w = self.as_word(v, kind);
+                let kind = self.b.ins().iconst(types::I64, kind as i64);
+                let site = self.b.ins().iconst(types::I32, self.site as i64);
+                self.call(rt.arr_push, &[x, kind, w, site, self.depth]);
+            }
+            Op::ArrPopWord { .. } | Op::ArrPopStr { .. } => {
+                let (d, a, kind) = match *op {
+                    Op::ArrPopWord { d, a, kind } => (d, a, kind),
+                    Op::ArrPopStr { d, a } => (d, a, ARR_STR),
+                    _ => unreachable!(),
+                };
+                let x = self.get(a, Class::A);
+                let k = self.b.ins().iconst(types::I64, kind as i64);
+                let site = self.b.ins().iconst(types::I32, self.site as i64);
+                let w = self.call1(rt.arr_pop, &[x, k, site, self.depth]);
+                // A popped string's reference goes to the register.
+                let v = self.word_as(w, kind);
+                self.set(d, kind_class(kind), v);
+            }
+            Op::Py { info, .. } => {
+                let Instr::Py { d, .. } = *instr else { unreachable!() };
+                self.py_op(info, d);
+            }
+            Op::ObjNew { d, class } => {
+                let c = self.data(self.s.classes[class as usize]);
+                let v = self.call1(rt.obj_new, &[c]);
+                self.set(d, Class::A, v);
+            }
+            Op::ObjNull { d } => {
+                let v = self.data(rt.null_obj);
+                self.set(d, Class::A, v);
+            }
+            Op::ObjGetWord { d, o, class, field, op } => {
+                let kind = self.s.program.classes[class as usize].fields[field as usize].kind;
+                let at = self.field_address(o, class, field, op as i32);
+                let v = self.b.ins().load(types::I64, MemFlagsData::trusted(), at, 0);
+                let v = self.word_as(v, kind);
+                self.set(d, kind_class(kind), v);
+            }
+            Op::ObjGetStr { d, o, class, field } => {
+                let at = self.field_address(o, class, field, gexo_rt::array_get_op(ARR_STR));
+                let v = self.b.ins().load(self.s.ptr, MemFlagsData::trusted(), at, 0);
+                self.call(rt.incref, &[v]);
+                self.set(d, S, v);
+            }
+            Op::ObjSetWord { o, s, class, field } | Op::ObjSetRef { o, s, class, field } => {
+                let kind = self.s.program.classes[class as usize].fields[field as usize].kind;
+                let at = self.field_address(o, class, field, 5);
+                let v = self.get(s, kind_class(kind));
+                let w = self.as_word(v, kind);
+                self.b.ins().store(MemFlagsData::trusted(), w, at, 0);
+            }
+            Op::ObjSetStr { o, s, class, field } => {
+                let at = self.field_address(o, class, field, 5);
+                let v = self.get(s, S);
+                self.call(rt.incref, &[v]);
+                let old = self.b.ins().load(self.s.ptr, MemFlagsData::trusted(), at, 0);
+                self.b.ins().store(MemFlagsData::trusted(), v, at, 0);
+                self.call(rt.decref, &[old]);
+            }
+            Op::ObjCheck { o, class } => {
+                self.check_class(o, class, 6);
+            }
+
             Op::Fail { m } => {
                 let msg = self.data(self.s.messages[&m]);
                 let site = self.b.ins().iconst(types::I32, self.site as i64);
@@ -1068,6 +1466,99 @@ impl<'a, M: Module> FnTranslator<'a, M> {
         Ok(false)
     }
 
+    /// The address of element `i` of array `a` of `kind`, after checking
+    /// the kind (else error `op`, see `gexo_rt::array_op_name`) and the index.
+    fn element(&mut self, a: Reg, i: Reg, kind: u8, op: i32) -> Value {
+        let x = self.get(a, Class::A);
+        let i = self.get(i, Class::W);
+        let flags = MemFlagsData::trusted();
+        let site = self.site;
+        // The kind: only hand-written bytecode can get it wrong.
+        let k = self.b.ins().load(types::I64, flags, x, ARR_KIND_OFFSET);
+        let wrong = self.b.ins().icmp_imm_s(IntCC::NotEqual, k, kind as i64);
+        let bad_kind = self.b.create_block();
+        self.b.set_cold_block(bad_kind);
+        let ok_kind = self.b.create_block();
+        self.b.ins().brif(wrong, bad_kind, &[], ok_kind, &[]);
+        self.b.switch_to_block(bad_kind);
+        let op = self.b.ins().iconst(types::I32, op as i64);
+        let site_v = self.b.ins().iconst(types::I32, site as i64);
+        self.call(self.s.rt.arr_kind_error, &[op, site_v, self.depth]);
+        self.b.ins().trap(TrapCode::unwrap_user(1));
+        self.b.switch_to_block(ok_kind);
+        // The index: unsigned, so a negative one is out of bounds too.
+        let len = self.b.ins().load(types::I64, flags, x, ARR_LEN_OFFSET);
+        let out = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i, len);
+        let bad_index = self.b.create_block();
+        self.b.set_cold_block(bad_index);
+        self.b.append_block_param(bad_index, types::I64);
+        self.b.append_block_param(bad_index, types::I64);
+        let ok = self.b.create_block();
+        self.b.ins().brif(out, bad_index, &[i.into(), len.into()], ok, &[]);
+        self.b.switch_to_block(bad_index);
+        let p = self.b.block_params(bad_index).to_vec();
+        let site_v = self.b.ins().iconst(types::I32, site as i64);
+        self.call(self.s.rt.arr_index_error, &[p[0], p[1], site_v, self.depth]);
+        self.b.ins().trap(TrapCode::unwrap_user(1));
+        self.b.switch_to_block(ok);
+        let data = self.b.ins().load(self.s.ptr, flags, x, ARR_DATA_OFFSET);
+        let offset = self.b.ins().ishl_imm_u(i, 3);
+        let offset = if self.s.ptr == types::I64 { offset } else { self.b.ins().ireduce(self.s.ptr, offset) };
+        self.b.ins().iadd(data, offset)
+    }
+
+    /// Checks that register `o` holds an object of `class` (else the
+    /// runtime's error for `op`: "null object" for `null`); returns the
+    /// object.
+    fn check_class(&mut self, o: Reg, class: u32, op: i32) -> Value {
+        let x = self.get(o, Class::A);
+        let flags = MemFlagsData::trusted();
+        let have = self.b.ins().load(self.s.ptr, flags, x, ARR_CLASS_OFFSET);
+        let want = self.data(self.s.classes[class as usize]);
+        let wrong = self.b.ins().icmp(IntCC::NotEqual, have, want);
+        let bad = self.b.create_block();
+        self.b.set_cold_block(bad);
+        let ok = self.b.create_block();
+        self.b.ins().brif(wrong, bad, &[], ok, &[]);
+        self.b.switch_to_block(bad);
+        let op = self.b.ins().iconst(types::I32, op as i64);
+        let site = self.b.ins().iconst(types::I32, self.site as i64);
+        self.call(self.s.rt.obj_error, &[x, op, site, self.depth]);
+        self.b.ins().trap(TrapCode::unwrap_user(1));
+        self.b.switch_to_block(ok);
+        x
+    }
+
+    /// The address of a field of the object in register `o` (after
+    /// checking its class, see `check_class`).
+    fn field_address(&mut self, o: Reg, class: u32, field: u16, op: i32) -> Value {
+        let x = self.check_class(o, class, op);
+        let data = self.b.ins().load(self.s.ptr, MemFlagsData::trusted(), x, ARR_DATA_OFFSET);
+        self.b.ins().iadd_imm_s(data, 8 * field as i64)
+    }
+
+    /// A value of `kind` as the 8-byte word an array slot holds.
+    fn as_word(&mut self, v: Value, kind: u8) -> Value {
+        match kind {
+            ARR_FLOAT => self.b.ins().bitcast(types::I64, MemFlagsData::new(), v),
+            ARR_BOOL => self.b.ins().uextend(types::I64, v),
+            ARR_INT => v,
+            _ if self.s.ptr == types::I64 => v,
+            _ => self.b.ins().uextend(types::I64, v),
+        }
+    }
+
+    /// The value of `kind` an 8-byte array slot holds.
+    fn word_as(&mut self, w: Value, kind: u8) -> Value {
+        match kind {
+            ARR_FLOAT => self.b.ins().bitcast(types::F64, MemFlagsData::new(), w),
+            ARR_BOOL => self.b.ins().ireduce(types::I8, w),
+            ARR_INT => w,
+            _ if self.s.ptr == types::I64 => w,
+            _ => self.b.ins().ireduce(self.s.ptr, w),
+        }
+    }
+
     /// `x + 1` or `x - 1`, checked for overflow.
     fn step(&mut self, x: Value, inc: bool) -> Value {
         let one = self.b.ins().iconst(types::I64, 1);
@@ -1076,6 +1567,17 @@ impl<'a, M: Module> FnTranslator<'a, M> {
         } else {
             self.checked(x, one, |b, x, y| b.ins().ssub_overflow(x, y))
         }
+    }
+}
+
+/// The class of a value of array element kind `kind`.
+fn kind_class(kind: u8) -> Class {
+    match kind {
+        ARR_INT => Class::W,
+        ARR_FLOAT => Class::F,
+        ARR_BOOL => Class::B,
+        ARR_STR => Class::S,
+        _ => Class::A,
     }
 }
 

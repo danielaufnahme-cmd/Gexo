@@ -32,6 +32,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         ("gx_str_concat", gx_str_concat as *const u8),
         ("gx_str_append", gx_str_append as *const u8),
         ("gx_str_eq", gx_str_eq as *const u8),
+        ("gx_str_from_char", gx_str_from_char as *const u8),
         ("gx_float_mod", gx_float_mod as *const u8),
         ("gx_error", gx_error as *const u8),
         ("gx_error_str", gx_error_str as *const u8),
@@ -39,6 +40,64 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         ("gx_rt_start", gx_rt_start as *const u8),
         ("gx_rt_finish", gx_rt_finish as *const u8),
         ("gx_call_sites", &gx_call_sites as *const CallSites as *const u8),
+        // The standard library (gvm/src/builtins.rs).
+        ("gx_b_math_pow", gx_b_math_pow as *const u8),
+        ("gx_b_math_fpow", gx_b_math_fpow as *const u8),
+        ("gx_b_math_sqrt", gx_b_math_sqrt as *const u8),
+        ("gx_b_math_floor", gx_b_math_floor as *const u8),
+        ("gx_b_math_ceil", gx_b_math_ceil as *const u8),
+        ("gx_b_math_round", gx_b_math_round as *const u8),
+        ("gx_b_math_sin", gx_b_math_sin as *const u8),
+        ("gx_b_math_cos", gx_b_math_cos as *const u8),
+        ("gx_b_math_tan", gx_b_math_tan as *const u8),
+        ("gx_b_math_log", gx_b_math_log as *const u8),
+        ("gx_b_math_exp", gx_b_math_exp as *const u8),
+        ("gx_b_math_to_int", gx_b_math_to_int as *const u8),
+        ("gx_b_math_to_float", gx_b_math_to_float as *const u8),
+        ("gx_b_strings_len", gx_b_strings_len as *const u8),
+        ("gx_b_strings_upper", gx_b_strings_upper as *const u8),
+        ("gx_b_strings_lower", gx_b_strings_lower as *const u8),
+        ("gx_b_strings_trim", gx_b_strings_trim as *const u8),
+        ("gx_b_strings_index_of", gx_b_strings_index_of as *const u8),
+        ("gx_b_strings_starts_with", gx_b_strings_starts_with as *const u8),
+        ("gx_b_strings_ends_with", gx_b_strings_ends_with as *const u8),
+        ("gx_b_strings_substring", gx_b_strings_substring as *const u8),
+        ("gx_b_strings_replace", gx_b_strings_replace as *const u8),
+        ("gx_b_strings_to_int", gx_b_strings_to_int as *const u8),
+        ("gx_b_strings_to_float", gx_b_strings_to_float as *const u8),
+        ("gx_b_strings_from_int", gx_b_strings_from_int as *const u8),
+        ("gx_b_strings_from_float", gx_b_strings_from_float as *const u8),
+        ("gx_b_files_read", gx_b_files_read as *const u8),
+        ("gx_b_files_write", gx_b_files_write as *const u8),
+        ("gx_b_files_append", gx_b_files_append as *const u8),
+        ("gx_b_files_exists", gx_b_files_exists as *const u8),
+        ("gx_b_io_read_line", gx_b_io_read_line as *const u8),
+        ("gx_b_io_at_end", gx_b_io_at_end as *const u8),
+        ("gx_b_c_box", gx_b_c_box as *const u8),
+        ("gx_b_c_unbox", gx_b_c_unbox as *const u8),
+        ("gx_b_c_free", gx_b_c_free as *const u8),
+        ("gx_b_c_string_at", gx_b_c_string_at as *const u8),
+        // C functions (native/c_calls.rs).
+        ("gx_c_sym", gx_c_sym as *const u8),
+        ("gx_c_cstr", gx_c_cstr as *const u8),
+        ("gx_c_free", gx_c_free as *const u8),
+        ("gx_c_str", gx_c_str as *const u8),
+        ("gx_c_arg_error", gx_c_arg_error as *const u8),
+        ("gx_c_ret_error", gx_c_ret_error as *const u8),
+        ("gx_arr_new", gx_arr_new as *const u8),
+        ("gx_arr_lit", gx_arr_lit as *const u8),
+        ("gx_arr_push", gx_arr_push as *const u8),
+        ("gx_arr_pop", gx_arr_pop as *const u8),
+        ("gx_arr_print", gx_arr_print as *const u8),
+        ("gx_arr_globals", gx_arr_globals as *const u8),
+        ("gx_arr_index_error", gx_arr_index_error as *const u8),
+        ("gx_arr_kind_error", gx_arr_kind_error as *const u8),
+        ("gx_shadow_top", &gx_shadow_top as *const ShadowTop as *const u8),
+        ("gx_obj_new", gx_obj_new as *const u8),
+        ("gx_obj_error", gx_obj_error as *const u8),
+        ("gx_null_obj", &gx_null_obj as *const NullObj as *const u8),
+        ("gx_py_op", gx_py_op as *const u8),
+        ("gx_py_config", gx_py_config as *const u8),
     ]
 }
 
@@ -85,6 +144,16 @@ impl Compiled {
         gexo_rt::gx_rt_start();
         (self.main)(1);
         gexo_rt::gx_rt_finish();
+    }
+
+    /// Frees every array and object (for the leak tests), then returns the garbage
+    /// collector's counters: (collections, most bytes of arrays alive at
+    /// once).
+    pub fn finish_arrays() -> (u64, usize) {
+        let (collections, peak, _) = gexo_rt::gc_stats();
+        // SAFETY: compiled code has finished; nothing uses an array any more.
+        unsafe { gexo_rt::gx_arr_free_all() };
+        (collections, peak)
     }
 
     /// Heap strings not freed yet (0 after `run` if refcounting is balanced).
