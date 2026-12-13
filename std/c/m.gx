@@ -1,0 +1,43 @@
+// `import c.m;` when the C header math.h cannot be read (no C compiler,
+// e.g. on Windows): the most used functions of the C maths library.
+// With a C compiler Gexo reads math.h itself and has all of them.
+
+extern "m" {
+    double sin(double x);
+    double cos(double x);
+    double tan(double x);
+    double asin(double x);
+    double acos(double x);
+    double atan(double x);
+    double atan2(double y, double x);
+    double sinh(double x);
+    double cosh(double x);
+    double tanh(double x);
+    double exp(double x);
+    double exp2(double x);
+    double log(double x);
+    double log2(double x);
+    double log10(double x);
+    double pow(double x, double y);
+    double sqrt(double x);
+    double cbrt(double x);
+    double hypot(double x, double y);
+    double fabs(double x);
+    double floor(double x);
+    double ceil(double x);
+    double round(double x);
+    double trunc(double x);
+    double fmod(double x, double y);
+    double fmin(double x, double y);
+    double fmax(double x, double y);
+    double copysign(double x, double y);
+    double ldexp(double x, int exponent);
+    float sinf(float x);
+    float cosf(float x);
+    float sqrtf(float x);
+    float powf(float x, float y);
+}
+
+const float M_PI = 3.141592653589793;
+const float M_E = 2.718281828459045;
+const float M_SQRT2 = 1.4142135623730951;

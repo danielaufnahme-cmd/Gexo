@@ -1,0 +1,12 @@
+// C functions from libm and libc: no glue code, Gexo reads the headers.
+//     gexo run examples/c_math.gx
+import c.m;
+import c.libc;
+
+println(m.cos(0.5));            // 0.8775825618903728
+println(m.pow(2.0, 10.0));      // 1024.0
+println(m.M_PI);                // a constant from math.h
+
+println(libc.strlen("héllo"));  // 6: bytes, as C counts them
+string home = libc.getenv("HOME");
+println(home != "");            // a NULL result is the empty string

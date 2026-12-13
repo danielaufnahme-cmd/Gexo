@@ -1,0 +1,38 @@
+// `import c.libc;` when the C headers cannot be read (no C compiler, e.g.
+// on Windows): often used functions of the C library. With a C compiler
+// Gexo reads stdlib.h, string.h, stdio.h, ctype.h and time.h itself.
+
+extern "c" {
+    size_t strlen(const char *s);
+    int strcmp(const char *a, const char *b);
+    int strncmp(const char *a, const char *b, size_t n);
+    char *strstr(const char *haystack, const char *needle);
+    char *strchr(const char *s, int c);
+    char *getenv(const char *name);
+    int atoi(const char *s);
+    long atol(const char *s);
+    long long atoll(const char *s);
+    double atof(const char *s);
+    int abs(int x);
+    long labs(long x);
+    long long llabs(long long x);
+    int rand(void);
+    void srand(unsigned int seed);
+    int system(const char *command);
+    int puts(const char *s);
+    int putchar(int c);
+    int toupper(int c);
+    int tolower(int c);
+    int isalpha(int c);
+    int isdigit(int c);
+    int isspace(int c);
+    void *malloc(size_t size);
+    void *calloc(size_t count, size_t size);
+    void free(void *p);
+    long long time(void *t);
+    long clock(void);
+}
+
+const int EXIT_SUCCESS = 0;
+const int EXIT_FAILURE = 1;
+const int EOF = -1;

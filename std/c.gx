@@ -1,0 +1,20 @@
+// The module `c`: helpers for C libraries. Every `import c.NAME;` brings
+// it along, so after `import c.sqlite3;` these are `c.box()` and so on.
+// See docs/reference/c-imports.md.
+//
+// A `c.ptr` is a C pointer (a `sqlite3 *`, a `void *`, ...); `null` is the
+// NULL pointer. Gexo never frees what a C library gives out: call the
+// library's own function for that (`sqlite3_close`, ...), or `c.free`.
+
+// Room for one pointer, set to NULL, for out-parameters like
+// `sqlite3 **db`: pass the box, then read the pointer with `c.unbox`.
+// Give it back with `c.free` when it is not needed any more.
+builtin c.ptr box();
+// The pointer stored in a box.
+builtin c.ptr unbox(c.ptr box);
+// Gives memory back to C (`free`): a box, or memory a C function made
+// with `malloc`. `null` does nothing.
+builtin void free(c.ptr p);
+// A copy of the C string (`char *`) at `p`, for a function declared to
+// return a `void *`. Invalid UTF-8 becomes U+FFFD.
+builtin string string_at(c.ptr p);

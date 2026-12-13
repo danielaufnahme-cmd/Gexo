@@ -1,0 +1,91 @@
+// `import c.sqlite3;` when the C header sqlite3.h cannot be read (no C
+// compiler or no development files, e.g. on Windows): the most used
+// functions and constants of SQLite. With a C compiler and sqlite3.h Gexo
+// reads the header itself and has all of them.
+//
+// The library itself must still be installed (sqlite3.dll next to the
+// program or on PATH on Windows).
+
+extern "sqlite3" {
+    const char *sqlite3_libversion(void);
+    int sqlite3_libversion_number(void);
+    int sqlite3_open(const char *filename, sqlite3 **db);
+    int sqlite3_open_v2(const char *filename, sqlite3 **db, int flags, const char *vfs);
+    int sqlite3_close(sqlite3 *db);
+    int sqlite3_close_v2(sqlite3 *db);
+    int sqlite3_exec(sqlite3 *db, const char *sql, void *callback, void *arg, char **errmsg);
+    const char *sqlite3_errmsg(sqlite3 *db);
+    int sqlite3_errcode(sqlite3 *db);
+    const char *sqlite3_errstr(int code);
+    long long sqlite3_last_insert_rowid(sqlite3 *db);
+    int sqlite3_changes(sqlite3 *db);
+    int sqlite3_total_changes(sqlite3 *db);
+    int sqlite3_busy_timeout(sqlite3 *db, int ms);
+    int sqlite3_prepare_v2(sqlite3 *db, const char *sql, int bytes, sqlite3_stmt **stmt, const char **tail);
+    int sqlite3_step(sqlite3_stmt *stmt);
+    int sqlite3_reset(sqlite3_stmt *stmt);
+    int sqlite3_finalize(sqlite3_stmt *stmt);
+    int sqlite3_clear_bindings(sqlite3_stmt *stmt);
+    int sqlite3_bind_int(sqlite3_stmt *stmt, int index, int value);
+    int sqlite3_bind_int64(sqlite3_stmt *stmt, int index, long long value);
+    int sqlite3_bind_double(sqlite3_stmt *stmt, int index, double value);
+    int sqlite3_bind_text(sqlite3_stmt *stmt, int index, const char *text, int bytes, void *destructor);
+    int sqlite3_bind_null(sqlite3_stmt *stmt, int index);
+    int sqlite3_bind_parameter_count(sqlite3_stmt *stmt);
+    int sqlite3_bind_parameter_index(sqlite3_stmt *stmt, const char *name);
+    int sqlite3_column_count(sqlite3_stmt *stmt);
+    const char *sqlite3_column_name(sqlite3_stmt *stmt, int column);
+    int sqlite3_column_type(sqlite3_stmt *stmt, int column);
+    int sqlite3_column_int(sqlite3_stmt *stmt, int column);
+    long long sqlite3_column_int64(sqlite3_stmt *stmt, int column);
+    double sqlite3_column_double(sqlite3_stmt *stmt, int column);
+    const unsigned char *sqlite3_column_text(sqlite3_stmt *stmt, int column);
+    int sqlite3_column_bytes(sqlite3_stmt *stmt, int column);
+    int sqlite3_data_count(sqlite3_stmt *stmt);
+    const char *sqlite3_sql(sqlite3_stmt *stmt);
+    void sqlite3_free(void *p);
+}
+
+const int SQLITE_OK = 0;
+const int SQLITE_ERROR = 1;
+const int SQLITE_INTERNAL = 2;
+const int SQLITE_PERM = 3;
+const int SQLITE_ABORT = 4;
+const int SQLITE_BUSY = 5;
+const int SQLITE_LOCKED = 6;
+const int SQLITE_NOMEM = 7;
+const int SQLITE_READONLY = 8;
+const int SQLITE_INTERRUPT = 9;
+const int SQLITE_IOERR = 10;
+const int SQLITE_CORRUPT = 11;
+const int SQLITE_NOTFOUND = 12;
+const int SQLITE_FULL = 13;
+const int SQLITE_CANTOPEN = 14;
+const int SQLITE_PROTOCOL = 15;
+const int SQLITE_EMPTY = 16;
+const int SQLITE_SCHEMA = 17;
+const int SQLITE_TOOBIG = 18;
+const int SQLITE_CONSTRAINT = 19;
+const int SQLITE_MISMATCH = 20;
+const int SQLITE_MISUSE = 21;
+const int SQLITE_NOLFS = 22;
+const int SQLITE_AUTH = 23;
+const int SQLITE_FORMAT = 24;
+const int SQLITE_RANGE = 25;
+const int SQLITE_NOTADB = 26;
+const int SQLITE_NOTICE = 27;
+const int SQLITE_WARNING = 28;
+const int SQLITE_ROW = 100;
+const int SQLITE_DONE = 101;
+
+const int SQLITE_OPEN_READONLY = 1;
+const int SQLITE_OPEN_READWRITE = 2;
+const int SQLITE_OPEN_CREATE = 4;
+const int SQLITE_OPEN_URI = 64;
+const int SQLITE_OPEN_MEMORY = 128;
+
+const int SQLITE_INTEGER = 1;
+const int SQLITE_FLOAT = 2;
+const int SQLITE_TEXT = 3;
+const int SQLITE_BLOB = 4;
+const int SQLITE_NULL = 5;

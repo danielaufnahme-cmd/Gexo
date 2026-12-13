@@ -1,0 +1,27 @@
+// SQLite from Gexo: an in-memory database, a table, rows in and out.
+//     gexo run examples/c_sqlite.gx
+// Needs SQLite (Arch: sudo pacman -S sqlite, Debian/Ubuntu: sudo apt install libsqlite3-dev).
+import c.sqlite3;
+
+void run(c.ptr db, string sql) {
+    if (sqlite3.sqlite3_exec(db, sql, null, null, null) != sqlite3.SQLITE_OK) {
+        println("error: " + sqlite3.sqlite3_errmsg(db));
+    }
+}
+
+c.ptr box = c.box();
+sqlite3.sqlite3_open(":memory:", box);
+c.ptr db = c.unbox(box);
+
+run(db, "CREATE TABLE people (name TEXT, age INTEGER)");
+run(db, "INSERT INTO people VALUES ('Ada', 36), ('Linus', 54), ('Grace', 85)");
+
+sqlite3.sqlite3_prepare_v2(db, "SELECT name, age FROM people ORDER BY age", -1, box, null);
+c.ptr rows = c.unbox(box);
+while (sqlite3.sqlite3_step(rows) == sqlite3.SQLITE_ROW) {
+    print(sqlite3.sqlite3_column_text(rows, 0) + " is ");
+    println(sqlite3.sqlite3_column_int(rows, 1));
+}
+sqlite3.sqlite3_finalize(rows);
+sqlite3.sqlite3_close(db);
+c.free(box);
