@@ -1,0 +1,3 @@
+int code = 55296;
+println("before");
+println(char(code));

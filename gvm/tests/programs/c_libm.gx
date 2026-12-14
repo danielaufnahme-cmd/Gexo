@@ -1,0 +1,36 @@
+// C functions from libm and libc (always installed).
+import c.m;
+import c.libc;
+
+println(m.cos(0.0));
+println(m.pow(2.0, 10.0));
+println(m.sqrt(2.0));
+println(m.floor(-2.5));
+println(m.M_PI);
+println(libc.strlen("héllo"));
+println(libc.abs(-42));
+println(libc.toupper(97));
+println(libc.atoi("  123abc"));
+println(libc.getenv("GEXO_SURELY_NOT_SET_42") == "");
+
+// c.ptr values: null, comparisons, in variables, fields and arrays.
+class Holder {
+    c.ptr p;
+}
+c.ptr nothing = null;
+println(nothing == null);
+c.ptr b = c.box();
+println(b != null);
+println(c.unbox(b) == null);
+Holder h = new Holder();
+h.p = b;
+println(h.p == b);
+c.ptr[] all = [b, null];
+println(len(all));
+c.free(b);
+
+float total = 0.0;
+for (int i = 0; i < 1000; i++) {
+    total += m.sin(0.001 * i) * m.sin(0.001 * i) + m.cos(0.001 * i) * m.cos(0.001 * i);
+}
+println(m.round(total));

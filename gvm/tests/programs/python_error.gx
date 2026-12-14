@@ -1,0 +1,8 @@
+// A Python exception stops the program like any runtime error.
+import py.json;
+
+py load(string text) {
+    return json.loads(text);
+}
+println(load("[1]"));
+println(load("[1"));

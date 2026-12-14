@@ -433,7 +433,6 @@ def test_optimized_registers_cover_every_instruction():
             assert all(t <= len(fn["code"]) for t in jump_targets(fn["code"])), name
 
 
-
 def test_break_and_continue_targets():
     # while: break goes past the test, continue to the test.
     code = compile_source("int i = 0; while (i < 9) { i++; if (i == 2) { continue; } if (i == 5) { break; } }")["<main>"]["code"]
@@ -473,7 +472,334 @@ def test_void_function_ending_in_a_loop_with_break_returns():
     assert all(t < len(fn["code"]) for t in jump_targets(fn["code"]))
 
 
+def test_global_constants_are_folded_into_functions():
+    bc = compile_optimized("const int MAX = 10;\nint f(int x) { return x * MAX; }\nint g(int x) { for (int i = 0; i < MAX; i++) { x++; } return x; }\nprintln(f(g(1)));")
+    assert ("MUL_INT_K", [1, 0, 10]) in bc["f"]["code"], bc["f"]["code"]
+    assert any(op == "INC_JUMP_IF_LT_INT_K" and arg[1] == 10 for op, arg in bc["g"]["code"]), bc["g"]["code"]
+    assert not any(op == "GET_GLOBAL" for fn in bc.values() for op, _ in fn["code"])
+    # A local with the same name is not the constant.
+    bc = compile_optimized("const int N = 1;\nint f(int N) { return N + 1; }\nprintln(f(5));")
+    assert bc["<main>"]["code"][0] == ("LOAD_CONST", [1, 6]) or ("LOAD_CONST", [2, 6]) in bc["<main>"]["code"], bc
+
+
+def test_global_constant_has_its_value_from_the_start():
+    # Even a constant declared in a function that never runs.
+    bc = compile_source("void setup() { global const int LIMIT = 7; }\nint f() { return LIMIT; }\nprintln(f());")
+    assert bc["<main>"]["code"][0] == ("LOAD_CONST", [0, 7]), bc["<main>"]["code"]
+    assert ("LOAD_CONST", [0, 7]) in bc["f"]["code"], bc["f"]["code"]
+
+
+def test_char_code():
+    bc = compile_source("char c = 'a'; char d = char(int(c) + 1); println(c); string s = \"x\" + d; s = d + s; bool b = c < d;")
+    code = bc["<main>"]["code"]
+    ops = [op for op, _ in code]
+    assert ("LOAD_CONST", [0, 97]) in code  # a char is its code point
+    assert "INT_TO_CHAR" in ops and "CHAR_TO_STRING" in ops and "LT_INT" in ops
+    # String + char literal: one CONCAT_K with the character as text.
+    code = compile_source('string s = "a"; s += \'b\'; s = s + \'\\n\';')["<main>"]["code"]
+    assert ("CONCAT_K", [0, 0, "b"]) in code and ("CONCAT_K", [0, 0, "\n"]) in code, code
+
+
+def test_char_conversions_fold_when_valid():
+    code = compile_optimized("println(char(65)); println(char(-1));")["<main>"]["code"]
+    assert ("LOAD_CONST", [0, "A"]) in code, code
+    # An invalid code stays for the GVM, which stops with the error.
+    assert [op for op, _ in code].count("INT_TO_CHAR") == 1, code
+
+CLASS_SOURCE = """
+class Point {
+    int x;
+    int y = 3;
+    char c;
+    Point next;
+    string[] names;
+    Point(int x) { this.x = x; }
+    int sum() { return x + y; }
+    int twice() { return sum() * 2; }
+}
+class Empty { int n; }
+Point p = new Point(1);
+println(p.sum());
+p.next = null;
+Empty e = new Empty();
+e.n++;
+"""
+
+
+def test_class_table_and_methods():
+    code = compile_source(CLASS_SOURCE)
+    assert code.classes == {
+        "Point": {"fields": [["x", "int"], ["y", "int"], ["c", "char"], ["next", "Point"], ["names", "string[]"]]},
+        "Empty": {"fields": [["n", "int"]]},
+    }, code.classes
+    assert code["Point.sum"]["params"] == ["this"]
+    assert code["Point.new"]["params"] == ["this", "x"]
+    assert ("OBJ_GET_INT", [1, 0, "Point", 0]) in [tuple(i) for i in code["Point.sum"]["code"]]
+    # Nothing to set up and no constructor: `new Empty()` is just OBJ_NEW.
+    assert "Empty.new" not in code
+    main = code["<main>"]["code"]
+    assert has_op(main, "OBJ_NEW") and has_op(main, "OBJ_NULL") and has_op(main, "OBJ_SET")
+
+
+def test_constructor_sets_initializers_and_returns_this():
+    ctor = compile_source(CLASS_SOURCE)["Point.new"]["code"]
+    ops = [op for op, _ in ctor]
+    # y = 3 and names = [] first, then the body, then `this` comes back.
+    assert ops[-1] == "RETURN" and ctor[-1][1] == 0, ctor
+    sets = [arg[2] for op, arg in ctor if op == "OBJ_SET"]
+    assert sets == [1, 4, 0], sets
+
+
+def test_method_calls_check_for_null():
+    code = compile_source(CLASS_SOURCE)
+    main = code["<main>"]["code"]
+    checks = find_ops(main, "OBJ_CHECK")
+    calls = find_ops(main, "CALL")
+    assert any(arg[0] == "Point.sum" for _, (_, arg) in calls)
+    assert checks and checks[0][1][1] == [checks[0][1][1][0], "Point"]
+    # A call on `this` needs no check: `this` is never null.
+    assert not has_op(code["Point.twice"]["code"], "OBJ_CHECK")
+
+
+def test_optimized_classes_keep_object_instructions():
+    code = compile_optimized(CLASS_SOURCE)
+    assert code.classes["Point"]["fields"][0] == ["x", "int"]
+    all_ops = {op for fn in code.values() for op, _ in fn["code"]}
+    assert {"OBJ_NEW", "OBJ_GET_INT", "OBJ_SET"} <= all_ops, all_ops
+
+
+# ---- Python imports ----
+
+PY_SOURCE = """import py.math;
+float half(float x) { return float(math.sqrt(x)) / 2.0; }
+float r = math.sqrt(2.0);
+py p = math.pi;
+int f = int(p);
+string s = p;
+math.floor(1.5);
+for (py x : math.e.as_integer_ratio()) { println(x); }
+println(half(4.0));
+println(p == 3);
+"""
+
+
+def test_python_instructions():
+    code = compile_source(PY_SOURCE)
+    main = code["<main>"]["code"]
+    assert ("PY_IMPORT", [0, "math"]) in [tuple(i) for i in main], main
+    # `float r = math.sqrt(2.0)`: the conversion is part of the call.
+    calls = [arg for op, arg in main if op == "PY_CALL_METHOD"]
+    assert any(arg[2] == "sqrt" and arg[3][0][1] == "float" and arg[4] == "float" for arg in calls), calls
+    # A call as a statement keeps no result.
+    assert any(arg[0] is None and arg[2] == "floor" for arg in calls), calls
+    assert has_op(main, "PY_GETATTR") and has_op(main, "PY_LIST") and has_op(main, "PY_LEN")
+    assert has_op(main, "PY_EQ") and has_op(main, "PY_FROM") and has_op(main, "PY_GETITEM")
+    to = [arg for op, arg in main if op == "PY_TO"]
+    assert {arg[2] for arg in to} == {"int", "string"}, to
+    assert code.python is not None and code.python["path"], code.python
+
+
+def test_python_optimized_and_inlined():
+    code = compile_optimized(PY_SOURCE)
+    main = code["<main>"]["code"]
+    # half() is small: inlined, with its Python call.
+    assert not has_op(main, "CALL"), main
+    sqrt_calls = [arg for op, arg in main if op == "PY_CALL_METHOD" and arg[2] == "sqrt"]
+    assert len(sqrt_calls) == 2, main
+    # Optimized code names only registers it has.
+    count = code["<main>"]["registers"]
+    from compiler.codegen_py import py_reads
+    for op, arg in main:
+        if op.startswith("PY_"):
+            assert all(0 <= r < count for r in py_reads(op, arg)), (op, arg)
+            assert arg[0] is None or 0 <= arg[0] < count, (op, arg)
+
+
+def test_no_python_section_without_python_imports():
+    import json
+    from gexo import BYTECODE_VERSION, bytecode_document
+    code = compile_source("println(1);")
+    assert getattr(code, "python", None) is None
+    document = json.loads(json.dumps(bytecode_document(code)))
+    assert "python" not in document and BYTECODE_VERSION == 7
+    document = bytecode_document(compile_source(PY_SOURCE))
+    assert set(document["python"]) == {"lib", "home", "executable", "version", "path", "site"}
+
+
 if __name__ == "__main__":
+    check("python: instructions", test_python_instructions)
+    check("python: optimizer and inlining", test_python_optimized_and_inlined)
+    check("python: bytecode section only when used", test_no_python_section_without_python_imports)
+
+
+if __name__ == "__main__":
+    check("break and continue jump to the end and the test", test_break_and_continue_targets)
+    check("continue in a for-loop runs the update", test_continue_in_for_runs_the_update)
+    check("break leaves only the innermost loop", test_break_in_nested_loops_leaves_the_inner_one)
+    check("void function ending in a loop with break returns", test_void_function_ending_in_a_loop_with_break_returns)
+    check("global constants are folded into functions", test_global_constants_are_folded_into_functions)
+    check("a global constant has its value from the start", test_global_constant_has_its_value_from_the_start)
+    check("chars are code points; conversions and joins", test_char_code)
+    check("optimizer: char conversions fold when valid", test_char_conversions_fold_when_valid)
+
+
+# ---- arrays ----
+
+def test_array_instructions():
+    bc = compile_source(
+        "int[] xs = [1, 2];\nfloat[][] g = new float[3][];\nstring[] e;\n"
+        "xs[0] = xs[1];\nxs.push(3);\nint n = len(xs) + xs.pop();\nbool b = g[0] == g[1];\n"
+    )["<main>"]
+    code = bc["code"]
+    # Globals start as empty arrays (ARR_LIT with no elements).
+    assert code[0] == ("ARR_LIT", [0, "int", 0, 0]), code[:4]
+    assert code[1] == ("ARR_LIT", [1, "float[]", 1, 0]), code[:4]
+    assert code[2] == ("ARR_LIT", [2, "string", 2, 0]), code[:4]
+    assert has_op(code, "ARR_NEW") and find_ops(code, "ARR_NEW")[0][1][1][1] == "float[]"
+    for op in ("ARR_GET_INT", "ARR_SET", "ARR_PUSH", "ARR_LEN", "ARR_POP_INT", "ARR_GET_ARR", "EQ"):
+        assert has_op(code, op), op
+    # Failing array instructions are in the line table; ARR_LIT/ARR_LEN cannot fail.
+    lines = {entry[0] for entry in bc["lines"]}
+    for pc, (op, _) in enumerate(code):
+        if op in ("ARR_NEW", "ARR_GET_INT", "ARR_SET", "ARR_PUSH", "ARR_POP_INT", "ARR_GET_ARR"):
+            assert pc in lines, (pc, op)
+
+
+def test_array_literal_elements_are_consecutive():
+    code = compile_source("int a = 4;\nint[] xs = [a, a + 1, 6];")["<main>"]["code"]
+    _, (op, arg) = find_ops(code, "ARR_LIT")[-1]
+    first, count = arg[2], arg[3]
+    assert count == 3
+    loaded = [instr for instr in code if instr[0] in ("MOVE", "ADD_INT_K", "LOAD_CONST")]
+    assert {instr[1][0] for instr in loaded[-3:]} == {first, first + 1, first + 2}, code
+
+
+def test_index_assignment_reads_global_before_call():
+    # xs is a global register of <main>; f() may replace it, so xs is copied first.
+    code = compile_source("global int[] xs = [1];\nint f() { xs = [2]; return 0; }\nxs[f()] = 5;\n")["<main>"]["code"]
+    moves = find_ops(code, "MOVE")
+    calls = find_ops(code, "CALL")
+    sets = find_ops(code, "ARR_SET")
+    assert moves and moves[0][1][1][1] == 0 and moves[0][0] < calls[0][0], code
+    assert sets[0][1][1][0] == moves[0][1][1][0], code
+
+
+def test_optimizer_keeps_array_aliasing():
+    # b is a copy of a; both name one array. Copy propagation may read a for
+    # b, but the element write must stay and be seen through both names.
+    bc = compile_optimized(
+        "int[] a = [1];\nint[] b = a;\nb[0] = 7;\nprintln(a[0]);\nint[] c = new int[2];\nc.push(1);\n"
+    )["<main>"]["code"]
+    sets = find_ops(bc, "ARR_SET")
+    gets = find_ops(bc, "ARR_GET_INT")
+    assert sets and gets and sets[0][0] < gets[0][0], bc
+    # push on an array nobody reads is kept (it can fail, and it changes the array).
+    assert has_op(bc, "ARR_PUSH"), bc
+    # An unused ARR_LIT can go (it cannot fail).
+    unused = compile_optimized("void f() { int[] t = [1, 2]; }\nf();")
+    assert not any(op == "ARR_LIT" for fn in unused.values() for op, _ in fn["code"]), unused
+
+
+def test_inlining_with_arrays():
+    bc = compile_optimized(
+        "int first(int[] t) { return t[0]; }\nvoid put(int[] t, int v) { t[0] = v; }\n"
+        "int[] a = [1];\nput(a, 5);\nprintln(first(a));\n"
+    )["<main>"]["code"]
+    assert not has_op(bc, "CALL"), bc
+    assert has_op(bc, "ARR_SET") and has_op(bc, "ARR_GET_INT"), bc
+
+
+def test_for_each_shape():
+    code = compile_source("int[] xs = [1];\nfor (int x : xs) { println(x); }")["<main>"]["code"]
+    ops = [op for op, _ in code]
+    assert "ARR_LEN" in ops and "JUMP_IF_LT_INT" in ops and "ARR_GET_INT" in ops, ops
+    loop = find_ops(code, "JUMP_IF_LT_INT")[0]
+    get = find_ops(code, "ARR_GET_INT")[0]
+    assert loop[1][1][2] == get[0], code
+
+
+def test_for_each_break_and_continue():
+    # continue goes to the index step (ADD_INT_K), break past the loop.
+    code = compile_source("int[] xs = [1, 2];\nfor (int x : xs) { if (x == 1) { continue; } if (x == 2) { break; } }"
+                          "\nprintln(0);")["<main>"]["code"]
+    step = [pc for pc, (op, arg) in enumerate(code) if op == "ADD_INT_K"]
+    loop = find_ops(code, "JUMP_IF_LT_INT")[0][0]
+    jumps = [arg for op, arg in code if op == "JUMP"][1:]
+    assert jumps == [step[0], loop + 1], code
+    assert code[loop + 1][0] == "LOAD_CONST", code
+
+
+def test_char_arrays_are_int_arrays():
+    code = compile_source("char[] cs = ['a'];\nchar[][] g = new char[2][];\ncs.push('b');\nprintln(cs);")["<main>"]["code"]
+    kinds = [arg[1] for op, arg in code if op in ("ARR_LIT", "ARR_NEW")]
+    assert kinds and all(kind in ("int", "int[]") for kind in kinds), code
+    # Printing builds the text `['a', 'b']` with CHAR_TO_STRING.
+    assert any(op == "CHAR_TO_STRING" for op, _ in code), code
+
+
+def test_array_registers_in_range():
+    source = open(os.path.join(ROOT_DIR, "gvm", "tests", "programs", "arrays.gx")).read()
+    for bc in (compile_source(source), compile_optimized(source)):
+        for name, fn in bc.items():
+            for op, arg in fn["code"]:
+                if op == "ARR_LIT":
+                    regs = [arg[0]] + list(range(arg[2], arg[2] + arg[3]))
+                elif op == "ARR_NEW":
+                    regs = [arg[0], arg[2]]
+                elif op.startswith("ARR_"):
+                    regs = list(arg)
+                else:
+                    continue
+                assert all(r < fn["registers"] for r in regs), (name, op, arg)
+            assert all(t <= len(fn["code"]) for t in jump_targets(fn["code"])), name
+
+
+def test_c_calls():
+    """C functions are called with C_CALL and listed in the bytecode's
+    "c_functions" table; unused ones are left out; null is 0."""
+    source = ('import c.m;\nimport c.libc;\nextern "m" double cbrt(double x);\n'
+              'println(m.cos(1.0));\nlibc.srand(7);\nc.ptr p = null;\nprintln(cbrt(8.0) + m.cos(0.0));\n'
+              'c.ptr b = c.box();\nprintln(b == p);\n')
+    for bc in (compile_source(source), compile_optimized(source)):
+        code = bc["<main>"]["code"]
+        calls = [arg for op, arg in code if op == "C_CALL"]
+        assert sorted({a[0] for a in calls}) == ["c.libc.srand", "c.m.cos", "cbrt"], calls
+        assert all(len(a) == 4 for a in calls)
+        # srand returns nothing: no result register.
+        assert [a[3] for a in calls if a[0] == "c.libc.srand"] == [None]
+        assert any(op == "BUILTIN" and arg[0] == "c.box" for op, arg in code)
+        table = bc.c_functions
+        assert sorted(table) == ["c.libc.srand", "c.m.cos", "cbrt"], table
+        assert table["c.m.cos"]["symbol"] == "cos" and table["c.m.cos"]["library"] == "m"
+        assert table["c.m.cos"]["params"] == ["f64"] and table["c.m.cos"]["result"] == "f64"
+        assert table["c.libc.srand"]["params"] == ["u32"] and table["c.libc.srand"]["result"] == "void"
+        # libc and libm: the GVM knows their files.
+        assert table["cbrt"]["files"] == [], table["cbrt"]
+    # An unused C call stays: a C function can do anything.
+    bc = compile_optimized("import c.libc;\nlibc.abs(-1);\n")
+    assert any(op == "C_CALL" for op, _ in bc["<main>"]["code"])
+    # No C functions: no table.
+    assert compile_source("println(1);").c_functions is None
+
+
+def test_c_functions_in_the_bytecode_file():
+    from gexo import bytecode_document
+    doc = bytecode_document(compile_source("import c.m;\nprintln(m.floor(2.5));\n"))
+    assert doc["version"] == 7
+    assert list(doc["c_functions"]) == ["c.m.floor"]
+    assert "c_functions" not in bytecode_document(compile_source("println(1);"))
+
+
+if __name__ == "__main__":
+    check("arrays: instructions and line table", test_array_instructions)
+    check("arrays: literal elements are consecutive registers", test_array_literal_elements_are_consecutive)
+    check("arrays: xs[f()] = v reads a global xs before the call", test_index_assignment_reads_global_before_call)
+    check("arrays: optimizer keeps aliasing and side effects", test_optimizer_keeps_array_aliasing)
+    check("arrays: functions using arrays are inlined", test_inlining_with_arrays)
+    check("arrays: for-each loop shape", test_for_each_shape)
+    check("arrays: registers stay in range", test_array_registers_in_range)
+    check("arrays: break and continue in a for-each loop", test_for_each_break_and_continue)
+    check("arrays: a char[] is an int array in the GVM", test_char_arrays_are_int_arrays)
     check("2 + 3 generates LOAD_CONST then ADD_INT_K", test_arithmetic)
     check("typed instructions for int, float, string, bool", test_typed_instructions)
     check("a > b becomes b < a", test_greater_is_swapped_less)
@@ -505,10 +831,13 @@ if __name__ == "__main__":
     check("optimizer: nothing is inlined into recursive functions", test_no_inlining_into_recursive_function)
     check("optimizer: inlined globals in <main> are registers", test_inlined_global_access_in_main_uses_registers)
     check("optimizer: registers and jump targets stay in range", test_optimized_registers_cover_every_instruction)
-    check("break and continue jump to the end and the test", test_break_and_continue_targets)
-    check("continue in a for-loop runs the update", test_continue_in_for_runs_the_update)
-    check("break leaves only the innermost loop", test_break_in_nested_loops_leaves_the_inner_one)
-    check("void function ending in a loop with break returns", test_void_function_ending_in_a_loop_with_break_returns)
+
+    check("classes: class table and methods", test_class_table_and_methods)
+    check("classes: constructor sets initializers and returns this", test_constructor_sets_initializers_and_returns_this)
+    check("classes: method calls check for null", test_method_calls_check_for_null)
+    check("classes: optimizer keeps object instructions", test_optimized_classes_keep_object_instructions)
+    check("C: C_CALL and the c_functions table", test_c_calls)
+    check("C: c_functions in the bytecode file", test_c_functions_in_the_bytecode_file)
 
     print(f"\nResults: {passed} passed, {failed} failed")
     if failed:

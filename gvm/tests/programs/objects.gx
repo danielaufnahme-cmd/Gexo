@@ -1,0 +1,72 @@
+// Classes: fields of every kind, methods, linked lists, trees, null, printing.
+class Node {
+    int value;
+    Node next;
+    Node(int value, Node next) { this.value = value; this.next = next; }
+}
+class Tree {
+    Tree left;
+    Tree right;
+    int key;
+    Tree(int key) { this.key = key; }
+    void insert(int k) {
+        if (k < key) {
+            if (left == null) { left = new Tree(k); } else { left.insert(k); }
+        } else {
+            if (right == null) { right = new Tree(k); } else { right.insert(k); }
+        }
+    }
+    int size() {
+        int n = 1;
+        if (left != null) { n += left.size(); }
+        if (right != null) { n += right.size(); }
+        return n;
+    }
+    void walk() {
+        if (left != null) { left.walk(); }
+        print(key); print(" ");
+        if (right != null) { right.walk(); }
+    }
+}
+class Person {
+    string name = "anon";
+    float height;
+    bool active = true;
+    char initial = 'a';
+    char[] letters;
+    string[] tags;
+    Person() {}
+    string greet() { return "Hi " + name + "!"; }
+}
+Node head = null;
+for (int i = 0; i < 5; i++) { head = new Node(i, head); }
+int total = 0;
+Node n = head;
+while (n != null) { total += n.value; n = n.next; }
+println(total);
+Tree t = new Tree(50);
+int[] keys = [30, 70, 20, 40, 60, 80, 35];
+for (int k : keys) { t.insert(k); }
+println(t.size());
+t.walk();
+println();
+Person p = new Person();
+println(p);
+p.name = "Ann";
+p.height = 1.75;
+p.letters = ['x', 'y'];
+p.tags.push("a");
+p.name += "!";
+println(p.greet());
+println(p);
+Person p2 = p;
+println(p2 == p);
+println(new Person() == p);
+Node cyc = new Node(1, null);
+cyc.next = cyc;
+println(cyc);
+Node bad = head.next.next.next.next.next;
+Node[] slots = new Node[2];
+println(slots);
+slots[1] = head;
+println(slots[1].next.value);

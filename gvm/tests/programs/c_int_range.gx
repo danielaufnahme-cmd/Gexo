@@ -1,0 +1,7 @@
+// An int that does not fit a C `int` stops the program at the call.
+import c.libc;
+
+println(libc.abs(-5));
+int big = 5000000000;
+println(libc.abs(big));
+println("not reached");

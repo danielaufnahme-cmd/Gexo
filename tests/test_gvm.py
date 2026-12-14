@@ -172,6 +172,32 @@ expect_output(
 )
 
 # Division by zero
+# Arrays
+expect_output("array literal prints", "int[] xs = [1, 2, 3];\nprintln(xs);", "[1, 2, 3]\n")
+expect_output("arrays of every element type",
+              'float[] f = [0.5];\nbool[] b = [true, false];\nstring[] s = ["a b", ""];\nint[][] n = [[1], []];\n'
+              'println(f); println(b); println(s); println(n);',
+              '[0.5]\n[true, false]\n["a b", ""]\n[[1], []]\n')
+expect_output("new arrays hold zero values",
+              "int[] a = new int[2];\nfloat[] b = new float[1];\nstring[] c = new string[1];\nbool[][] d = new bool[2][];\n"
+              "println(a); println(b); println(c); println(d);",
+              '[0, 0]\n[0.0]\n[""]\n[[], []]\n')
+expect_output("index, compound assignment, ++, push, pop, len",
+              "int[] xs = [5];\nxs[0] += 2;\nxs[0]++;\nxs.push(xs[0] * 2);\nprintln(len(xs));\nprintln(xs.pop());\nprintln(xs);",
+              "2\n16\n[8]\n")
+expect_output("arrays are shared by assignment, parameters and results",
+              "int[] a = [1];\nint[] b = a;\nvoid set(int[] t) { t[0] = 3; }\nint[] same(int[] t) { return t; }\n"
+              "set(b);\nprintln(a);\nprintln(same(a) == b);\nprintln(a == [3]);",
+              "[3]\ntrue\nfalse\n")
+expect_output("for-each over an array", "int s = 0;\nfor (int x : [1, 2, 3]) { s += x; }\nprintln(s);", "6\n")
+expect_output("a variable without a value is an empty array", "int[] xs;\nprintln(len(xs));\nglobal string[] g;\nprintln(g);",
+              "0\n[]\n")
+expect_runtime_error("index out of bounds", "int[] xs = [1];\nprintln(xs[1]);", "index 1 is out of bounds for length 1")
+expect_runtime_error("negative index", "int[] xs = [1];\nprintln(xs[-1]);", "index -1 is out of bounds for length 1")
+expect_runtime_error("pop on an empty array", "int[] xs = [];\nxs.pop();", "pop() on an empty array")
+expect_runtime_error("negative size", "int n = -1;\nint[] xs = new int[n];", "negative array size -1")
+expect_runtime_error("too big", "int n = 1000000000;\nint[] xs = new int[n];", "array size 1000000000 is too big")
+
 expect_runtime_error("division by zero", "int x = 1 / 0;", "division by zero")
 expect_runtime_error("mod by zero", "int x = 1 % 0;", "division by zero")
 
@@ -196,6 +222,42 @@ Done
 """
 
 
+def test_classes_programs():
+    expect_output("classes: constructor, fields, methods", """
+class Point {
+    int x;
+    int y;
+    Point(int x, int y) { this.x = x; this.y = y; }
+    int sum() { return x + y; }
+    void move(int dx) { this.x += dx; }
+}
+Point p = new Point(1, 2);
+println(p.sum());
+p.x = 5;
+p.move(2);
+println(p);
+Point[] ps = [p, new Point(3, 4)];
+println(ps);
+println(ps[0] == p);
+println(new Point(7, 2) == new Point(7, 2));
+""", "3\nPoint{x: 7, y: 2}\n[Point{x: 7, y: 2}, Point{x: 3, y: 4}]\ntrue\nfalse\n")
+    expect_output("classes: default values and initializers", """
+class D { int i; float f; bool b; string s; char c = 'z'; int[] xs; D next; int n = 4; }
+println(new D());
+""", "D{i: 0, f: 0.0, b: false, s: \"\", c: 'z', xs: [], next: null, n: 4}\n")
+    expect_output("classes: recursion through a list", """
+class L { int v; L rest; L(int v, L rest) { this.v = v; this.rest = rest; }
+    int sum() { if (rest == null) { return v; } return v + rest.sum(); } }
+L l = null;
+for (int i = 1; i <= 100; i++) { l = new L(i, l); }
+println(l.sum());
+""", "5050\n")
+    expect_runtime_error("classes: field of null", "class A { int x; }\nA a = null;\nprintln(a.x);", "null object")
+    expect_runtime_error("classes: method on null", "class A { void f() { } }\nA[] xs = new A[2];\nxs[1].f();",
+                         "null object")
+    expect_runtime_error("classes: set a field of null", "class A { int x; }\nA a = null;\na.x = 1;", "null object")
+
+
 def test_hello_full():
     path = os.path.join(ROOT_DIR, "examples", "hello.gx")
     with open(path) as f:
@@ -205,6 +267,7 @@ def test_hello_full():
 
 
 check("full hello.gx output", test_hello_full)
+test_classes_programs()
 
 expect_output(
     "a function named main does not clash with top-level code",
@@ -276,9 +339,27 @@ expect_runtime_error("constant divided by float zero", "float z = 0.0; println(2
 expect_runtime_error("float modulo by zero", "float z = 0.0; println(1.5 % z);", "division by zero")
 
 
+# break, continue, const and char
+expect_output("break and continue in while", "int i = 0; while (true) { i++; if (i % 2 == 0) { continue; } if (i > 7) { break; } print(i); } println();", "1357\n")
+expect_output("continue in for runs the update", "for (int i = 0; i < 10; i += 3) { if (i == 3) { continue; } print(i); } println();", "069\n")
+expect_output("break leaves the innermost loop", "for (int a = 0; a < 3; a++) { for (int b = 0; b < 3; b++) { if (b > a) { break; } print(b); } print(\"|\"); } println();", "0|01|012|\n")
+expect_output("break in a function's loop", "int find(int n) { int i = 0; while (true) { if (i * i >= n) { break; } i++; } return i; } println(find(50));", "8\n")
+expect_output("constants", "const int MAX = 3; global const string S = \"ab\"; int f(int x) { const int K = 2; return x * K + MAX; } println(f(4)); println(S + S);", "11\nabab\n")
+expect_output("chars print as characters", "char c = 'G'; println(c); print('\\''); print('\\\\'); print('\\t'); println('é'); println('😀');", "G\n'\\\té\n😀\n")
+expect_output("char comparisons", "char a = 'a'; char z = 'z'; println(a < z); println(a <= a); println(z > a); println(a >= z); println(a == 'a'); println(a != 'a');", "true\ntrue\ntrue\nfalse\ntrue\nfalse\n")
+expect_output("string and char join", "char c = 'x'; string s = \"<\" + c + \">\"; s = c + s; s += c; s += '!'; println(s);", "x<x>x!\n")
+expect_output("char conversions", "char c = 'a'; println(int(c)); println(char(int(c) + 2)); println(int('😀')); println(char(9731)); char z; println(int(z));", "97\nc\n128512\n☃\n0\n")
+expect_output("chars as parameters, returns and globals", "global char last = 'a'; char next(char c) { last = char(int(c) + 1); return last; } next(next('a')); println(last);", "c\n")
+expect_runtime_error("char() of a negative number", "int n = -1; println(char(n));", "invalid character code")
+expect_runtime_error("char() of a surrogate", "int n = 55296; char c = char(n);", "invalid character code")
+expect_runtime_error("char() past the last code point", "println(char(1114112));", "invalid character code")
+
+
 # Hand-written bytecode (the compiler never makes these)
-def run_bytecode(functions, version=None, mode=""):
+def run_bytecode(functions, version=None, mode="", python=None):
     document = {"format": "gxb", "version": version, "functions": functions}
+    if python is not None:
+        document["python"] = python
     if version is None:
         document["version"] = bytecode_document({})["version"]
     res = subprocess.run([GVM_PATH, "-"], input=json.dumps(document), capture_output=True, text=True,
@@ -291,9 +372,9 @@ def main_only(code, registers=2, locals_=(), globals_=0):
                        "registers": registers, "code": code}}
 
 
-def expect_bytecode(name, functions, expected, code=0, version=None):
+def expect_bytecode(name, functions, expected, code=0, version=None, python=None):
     def fn():
-        rc, out = run_bytecode(functions, version)
+        rc, out = run_bytecode(functions, version, python=python)
         assert rc == code, (rc, out)
         assert expected in out, f"expected {expected!r} in {out!r}"
     check(name, fn)
@@ -332,6 +413,8 @@ expect_bytecode("running off the end", main_only([["LOAD_CONST", [0, 1]]]),
                 "Instruction pointer out of range in '<main>': 1", 1)
 expect_bytecode("bad jump target", main_only([["JUMP", 7], ["HALT", None]]), "Invalid jump target: 7", 1)
 expect_bytecode("unknown instruction", main_only([["PUSH", 1], ["HALT", None]]), "Unknown instruction: PUSH", 1)
+expect_bytecode("CHAR_TO_STRING of an invalid code", main_only([["LOAD_CONST", [0, -5]], ["CHAR_TO_STRING", [1, 0]], ["PRINTLN", 1], ["HALT", None]]), "invalid character code", 1)
+expect_bytecode("CHAR_TO_STRING and INT_TO_CHAR", main_only([["LOAD_CONST", [0, 955]], ["INT_TO_CHAR", [0, 0]], ["CHAR_TO_STRING", [1, 0]], ["PRINTLN", 1], ["HALT", None]]), "λ\n")
 expect_bytecode("call window over the globals still runs",
                 {"<main>": {"params": [], "locals": ["g"], "globals": 1, "registers": 2,
                             "code": [["LOAD_CONST", [0, 5]], ["CALL", ["f", 0, 1, 1]], ["ADD_INT_K", [1, 1, 1]],
@@ -339,6 +422,38 @@ expect_bytecode("call window over the globals still runs",
                  "f": {"params": ["a"], "registers": 1,
                        "code": [["SET_GLOBAL", ["g", 0]], ["MUL_INT_K", [0, 0, 2]], ["RETURN", 0]]}},
                 "11\n")
+
+# Python instructions (bytecode.md, "Python"): hand-written, every engine.
+PY_CODE = [["PY_IMPORT", [0, "math"]], ["LOAD_CONST", [1, 2.0]],
+           ["PY_CALL_METHOD", [2, 0, "pow", [[1, "float"], [1, "float"]], "int"]],
+           ["PRINTLN", 2], ["PY_GETATTR", [3, 0, "pi", "string"]], ["PRINTLN", 3],
+           ["PY_FROM", [4, [3, "string"]]], ["PY_LEN", [5, 4]], ["PRINTLN", 5],
+           ["PY_GETITEM", [6, 4, [5, "int"], "py"]], ["HALT", None]]
+from compiler.py_imports import python_section  # noqa: E402
+
+PYTHON = python_section(None)
+
+
+def test_python_instructions():
+    for mode in ("checked", "fast", "jit"):
+        rc, out = run_bytecode(main_only(PY_CODE, registers=7), mode=mode, python=PYTHON)
+        assert rc == 1 and out.startswith("4\n3.141592653589793\n17\n"), (mode, out)
+        assert "Python error: IndexError: string index out of range" in out, (mode, out)
+
+
+check("python instructions in every engine", test_python_instructions)
+expect_bytecode("malformed python instruction",
+                main_only([["PY_CALL", [0, 0, [[1, "Point"]], "py"]], ["HALT", None]]),
+                "Invalid instruction", 1, python=PYTHON)
+expect_bytecode("python result type must be a Gexo value type",
+                main_only([["PY_IMPORT", [0, "math"]], ["PY_GETATTR", [1, 0, "pi", "char"]], ["HALT", None]]),
+                "Invalid instruction", 1, python=PYTHON)
+expect_bytecode("python argument of the wrong type is caught",
+                main_only([["PY_IMPORT", [0, "math"]], ["LOAD_CONST", [1, "x"]],
+                           ["PY_CALL_METHOD", [None, 0, "sqrt", [[1, "float"]], "py"]], ["HALT", None]]),
+                "cannot be applied to", 1, python=PYTHON)
+expect_bytecode("invalid python section",
+                main_only([["HALT", None]]), "Invalid python section", 1, python={"path": [5]})
 
 
 # The fast loop (registers without type tags) is only used for programs that
@@ -360,7 +475,60 @@ def test_fast_mode_refuses_badly_typed_code():
     assert rc == 1 and "cannot be applied to string and int" in out, out
 
 
+def test_arrays_in_every_engine():
+    source = open(os.path.join(ROOT_DIR, "gvm", "tests", "programs", "arrays.gx")).read()
+    expected = open(os.path.join(ROOT_DIR, "gvm", "tests", "programs", "arrays.out")).read()
+    document = json.dumps(bytecode_document(compile_program(source)))
+    for mode in ("checked", "fast", "jit"):
+        res = subprocess.run([GVM_PATH, "-"], input=document, capture_output=True, text=True,
+                             env=dict(os.environ, GVM_MODE=mode))
+        assert res.returncode == 0 and res.stdout == expected, (mode, res.stdout[-300:])
+
+
+def test_garbage_collector_keeps_memory_bounded():
+    # 200000 arrays of 100 ints (160 MB in all); far less may be alive at once.
+    source = ("int total = 0;\nfor (int i = 0; i < 200000; i++) {\n    int[] xs = new int[100];\n"
+              "    xs[i % 100] = i;\n    total += xs[i % 100];\n}\nprintln(total);\n")
+    document = json.dumps(bytecode_document(compile_program(source)))
+    for mode in ("checked", "fast", "jit"):
+        res = subprocess.run([GVM_PATH, "-"], input=document, capture_output=True, text=True,
+                             env=dict(os.environ, GVM_MODE=mode, GVM_GC_STATS="1"))
+        assert res.stdout == "19999900000\n", (mode, res.stdout)
+        words = res.stderr.split()
+        assert words[0] == "gc:" and int(words[1]) > 10 and int(words[4]) < 8_000_000, (mode, res.stderr)
+
+
+def test_objects_in_every_engine():
+    for name in ("objects", "object_null"):
+        source = open(os.path.join(ROOT_DIR, "gvm", "tests", "programs", name + ".gx")).read()
+        expected = open(os.path.join(ROOT_DIR, "gvm", "tests", "programs", name + ".out")).read()
+        document = json.dumps(bytecode_document(compile_program(source)))
+        for mode in ("checked", "fast", "jit"):
+            res = subprocess.run([GVM_PATH, "-"], input=document, capture_output=True, text=True,
+                                 env=dict(os.environ, GVM_MODE=mode))
+            assert res.stdout == expected, (name, mode, res.stdout[-300:])
+
+
+def test_object_cycles_are_collected():
+    # 300000 objects in pairs that point at each other: cycles, all garbage.
+    source = ("class N { N other; int[] data; }\nint total = 0;\n"
+              "for (int i = 0; i < 150000; i++) {\n    N a = new N();\n    N b = new N();\n"
+              "    a.other = b;\n    b.other = a;\n    a.data = new int[40];\n    a.data[0] = i;\n"
+              "    total += b.other.data[0];\n}\nprintln(total);\n")
+    document = json.dumps(bytecode_document(compile_program(source)))
+    for mode in ("checked", "fast", "jit"):
+        res = subprocess.run([GVM_PATH, "-"], input=document, capture_output=True, text=True,
+                             env=dict(os.environ, GVM_MODE=mode, GVM_GC_STATS="1"))
+        assert res.stdout == "11249925000\n", (mode, res.stdout)
+        words = res.stderr.split()
+        assert words[0] == "gc:" and int(words[1]) > 10 and int(words[4]) < 8_000_000, (mode, res.stderr)
+
+
 check("compiler output runs in the fast loop", test_examples_use_fast_loop)
+check("objects run the same in every engine", test_objects_in_every_engine)
+check("object cycles are collected", test_object_cycles_are_collected)
+check("arrays run the same in every engine", test_arrays_in_every_engine)
+check("the garbage collector keeps memory bounded", test_garbage_collector_keeps_memory_bounded)
 check("GVM_MODE=fast refuses badly typed code", test_fast_mode_refuses_badly_typed_code)
 
 
@@ -539,6 +707,18 @@ check("gvm plain and JSON runtime errors", test_gvm_plain_and_json_errors)
 check("CLI import gexo.zen", test_cli_import_zen)
 check("CLI build then run hello.gxb", test_cli_build_and_run_gxb)
 check("CLI rejects invalid .gxb", test_cli_run_invalid_gxb)
+
+# C functions (tests/test_c_imports.py has more).
+expect_output("C: libm and libc", 'import c.m;\nimport c.libc;\nprintln(m.pow(2.0, 0.5));\n'
+              'println(libc.strlen("ab") + libc.labs(-3));\nprintln(libc.getenv("GEXO_SURELY_NOT_SET_42"));\n',
+              "1.4142135623730951\n5\n\n")
+expect_output("C: narrow results", 'extern "c" { unsigned char abs(int x); short labs(long x); }\n'
+              'println(abs(-300));\nprintln(labs(-70000));\n', "44\n4464\n")
+expect_runtime_error("C: an int too big for an unsigned int",
+                     'extern "c" void srand(unsigned int seed);\nsrand(-1);\n',
+                     "-1 does not fit in the C type `unsigned int`")
+expect_runtime_error("C: c.string_at of null", 'import c;\nc.ptr p = null;\nprintln(c.string_at(p));\n',
+                     "c.string_at got a null pointer")
 
 print(f"\nResults: {passed} passed, {failed} failed")
 if failed:

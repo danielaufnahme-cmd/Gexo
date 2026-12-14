@@ -9,6 +9,7 @@ Run it again after a change to the compiler or the bytecode format:
 import json
 import os
 import sys
+import tempfile
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for path in (ROOT_DIR, os.path.dirname(os.path.abspath(__file__))):
@@ -19,7 +20,9 @@ from compiler.codegen import CodeGenerator  # noqa: E402
 from compiler.lexer import lex  # noqa: E402
 from compiler.parser import Parser  # noqa: E402
 from compiler.semantic import SemanticAnalyzer  # noqa: E402
-from differential_programs import OPTIMIZER_PROGRAMS, PROGRAMS  # noqa: E402
+from differential_programs import (  # noqa: E402
+    ARRAY_PROGRAMS, CLASS_PROGRAMS, FEATURE_PROGRAMS, MIXED_PROGRAMS, OPTIMIZER_PROGRAMS, PROGRAMS,
+)
 from gexo import bytecode_document  # noqa: E402
 
 EXTRA = [
@@ -42,22 +45,30 @@ println(count);
 ]
 
 
-def compile_program(source, optimize):
+def compile_program(source, optimize, files=None):
+    """`files`: other modules ({"name.gx": source}) next to the program."""
     program = Parser(lex(source)).parse_program()
-    SemanticAnalyzer().analyze(program)
-    return CodeGenerator(optimize=optimize).generate(program)
+    with tempfile.TemporaryDirectory() as folder:
+        for name, text in (files or {}).items():
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(text)
+        SemanticAnalyzer(os.path.join(folder, "main.gx") if files else None).analyze(program)
+        return CodeGenerator(optimize=optimize).generate(program)
 
 
 def main():
-    sources = PROGRAMS + OPTIMIZER_PROGRAMS + EXTRA
+    sources = (PROGRAMS + OPTIMIZER_PROGRAMS + FEATURE_PROGRAMS + EXTRA
+               + [(n, src) for n, src, _ in ARRAY_PROGRAMS])
+    sources = [(n, src, None) for n, src in sources] + [(n, src, files) for n, src, _, files in MIXED_PROGRAMS + CLASS_PROGRAMS]
     for example in ("hello.gx", "stress_test.gx"):
         with open(os.path.join(ROOT_DIR, "examples", example)) as f:
-            sources.append((example, f.read()))
+            sources.append((example, f.read(), None))
     # Both the plain translation and the optimized code.
     seeds = []
-    for name, source in sources:
-        seeds.append({"name": name, "program": bytecode_document(compile_program(source, True))})
-        seeds.append({"name": name + " (plain)", "program": bytecode_document(compile_program(source, False))})
+    for name, source, files in sources:
+        seeds.append({"name": name, "program": bytecode_document(compile_program(source, True, files))})
+        seeds.append({"name": name + " (plain)",
+                      "program": bytecode_document(compile_program(source, False, files))})
     target = os.path.join(ROOT_DIR, "gvm", "src", "fuzz_seeds.json")
     with open(target, "w") as f:
         json.dump(seeds, f, separators=(",", ":"))

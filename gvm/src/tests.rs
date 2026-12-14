@@ -42,6 +42,14 @@ pub fn string_limit(length: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Random programs can make huge arrays; stop them at 64k elements.
+pub fn array_limit(length: i64) -> Result<(), String> {
+    if length > 1 << 16 {
+        return Err("array too big for a test".into());
+    }
+    Ok(())
+}
+
 /// Counts this thread's allocations, to find leaks.
 struct Counting;
 
@@ -144,6 +152,30 @@ fn accepts_typed_code() {
 }
 
 #[test]
+fn chars_are_ints_with_a_checked_conversion() {
+    let text = main_only(
+        3,
+        json!([
+            ["LOAD_CONST", [0, 233]], ["INT_TO_CHAR", [0, 0]], ["CHAR_TO_STRING", [1, 0]],
+            ["CONCAT_K", [1, 1, "!"]], ["PRINTLN", 1], ["PRINTLN", 0], ["HALT", null]
+        ]),
+    );
+    accepted(&text);
+    assert_eq!(run_both(&text), "é!\n233\n");
+    // Codes that are not chars stop the program, in both loops.
+    for bad in [json!(-1), json!(0xD800), json!(0xDFFF), json!(0x110000), json!(i64::MAX)] {
+        for op in ["INT_TO_CHAR", "CHAR_TO_STRING"] {
+            let text = main_only(2, json!([["LOAD_CONST", [0, bad]], [op, [1, 0]], ["HALT", null]]));
+            for mode in ["checked", "fast"] {
+                let program = load(&text, "t.gxb").unwrap();
+                let err = run(&program, mode, &mut Vec::new()).unwrap_err();
+                assert_eq!(err.message, "invalid character code", "{op} {bad} {mode}");
+            }
+        }
+    }
+}
+
+#[test]
 fn accepts_loops_and_calls() {
     let text = document(json!({
         "<main>": {"params": [], "locals": ["g"], "globals": 1, "registers": 3, "code": [
@@ -207,6 +239,8 @@ fn refuses_wrong_operand_type_for_every_family() {
         (json!(["DIV_INT_K", [1, 0, 3]]), json!(1), json!("s")),
         (json!(["NEG_INT", [1, 0]]), json!(1), json!(1.5)),
         (json!(["INT_TO_FLOAT", [1, 0]]), json!(1), json!(1.5)),
+        (json!(["INT_TO_CHAR", [1, 0]]), json!(97), json!("a")),
+        (json!(["CHAR_TO_STRING", [1, 0]]), json!(97), json!(1.5)),
         (json!(["ADD_FLOAT", [1, 0, 0]]), json!(1.5), json!(1)),
         (json!(["MOD_FLOAT", [1, 0, 0]]), json!(1.5), json!(false)),
         (json!(["ADD_FLOAT_K", [1, 0, 1.0]]), json!(1.5), json!(1)),
@@ -717,13 +751,17 @@ const OPS: &[&str] = &[
     "MOVE", "LOAD_CONST", "GET_GLOBAL", "SET_GLOBAL", "ADD_INT", "SUB_INT", "MUL_INT", "DIV_INT", "MOD_INT",
     "ADD_INT_K", "SUB_INT_K", "MUL_INT_K", "DIV_INT_K", "MOD_INT_K", "NEG_INT", "ADD_FLOAT", "SUB_FLOAT",
     "MUL_FLOAT", "DIV_FLOAT", "MOD_FLOAT", "ADD_FLOAT_K", "SUB_FLOAT_K", "MUL_FLOAT_K", "DIV_FLOAT_K",
-    "RSUB_FLOAT_K", "RDIV_FLOAT_K", "NEG_FLOAT", "INT_TO_FLOAT", "CONCAT", "CONCAT_K", "NOT", "LT_INT",
+    "RSUB_FLOAT_K", "RDIV_FLOAT_K", "NEG_FLOAT", "INT_TO_FLOAT", "INT_TO_CHAR", "CHAR_TO_STRING", "CONCAT", "CONCAT_K", "NOT", "LT_INT",
     "LE_INT", "EQ_INT", "NE_INT", "LT_FLOAT", "LE_FLOAT", "EQ_FLOAT", "NE_FLOAT", "EQ", "NE", "JUMP",
     "JUMP_IF_TRUE", "JUMP_IF_FALSE", "JUMP_IF_LT_INT", "JUMP_IF_LE_INT", "JUMP_IF_EQ_INT", "JUMP_IF_NE_INT",
     "JUMP_IF_LT_INT_K", "JUMP_IF_LE_INT_K", "JUMP_IF_GT_INT_K", "JUMP_IF_GE_INT_K", "JUMP_IF_EQ_INT_K",
     "JUMP_IF_NE_INT_K", "INC_JUMP_IF_LT_INT_K", "INC_JUMP_IF_LE_INT_K", "DEC_JUMP_IF_GT_INT_K",
     "DEC_JUMP_IF_GE_INT_K", "INC_JUMP_IF_LT_INT", "INC_JUMP_IF_LE_INT", "DEC_JUMP_IF_GT_INT",
     "DEC_JUMP_IF_GE_INT", "CALL", "RETURN", "PRINT", "PRINTLN", "PRINTLN_EMPTY", "HALT", "ERROR",
+    "ARR_NEW", "ARR_LIT", "ARR_GET_INT", "ARR_GET_FLOAT", "ARR_GET_BOOL", "ARR_GET_STR", "ARR_GET_ARR",
+    "ARR_SET", "ARR_LEN", "ARR_PUSH", "ARR_POP_INT", "ARR_POP_FLOAT", "ARR_POP_BOOL", "ARR_POP_STR",
+    "ARR_POP_ARR", "OBJ_NEW", "OBJ_NULL", "OBJ_GET_INT", "OBJ_GET_FLOAT", "OBJ_GET_BOOL", "OBJ_GET_STR",
+    "OBJ_GET_REF", "OBJ_SET", "OBJ_CHECK",
 ];
 
 /// A random value for an argument slot: mostly small register numbers and
@@ -734,7 +772,7 @@ fn random_value(rng: &mut Rng, registers: usize, length: usize, names: &[String]
         5 | 6 => json!(rng.below(length + 2)),
         7 => json!([0i64, -1, 1, 2, i64::MAX, i64::MIN, 65535, 65534][rng.below(8)]),
         8 => json!([0.0, -0.0, 1.5, -2.5, 1e308, 1e-320][rng.below(6)]),
-        9 => json!(["", "ab", "x"][rng.below(3)]),
+        9 => json!(["", "ab", "x", "int", "string", "int[]", "float[][]"][rng.below(7)]),
         10 => json!([true, false][rng.below(2)]),
         11 => Json::Null,
         12 => json!(names[rng.below(names.len())]),
@@ -882,3 +920,391 @@ fn run_bytecode_reports_the_place() {
         .unwrap();
     assert_eq!(out, b"1.5\n");
 }
+
+// ------------------------------------------------------------ builtins
+
+#[test]
+fn builtins_run_in_both_loops() {
+    let text = main_only(
+        4,
+        json!([
+            ["LOAD_CONST", [0, " Héllo "]], ["BUILTIN", ["strings.trim", 0, 1, 1]],
+            ["BUILTIN", ["strings.upper", 1, 1, 2]], ["PRINTLN", 2],
+            ["BUILTIN", ["strings.len", 1, 1, 2]], ["PRINTLN", 2],
+            ["LOAD_CONST", [1, 2.0]], ["BUILTIN", ["math.sqrt", 1, 1, 3]], ["PRINTLN", 3],
+            ["LOAD_CONST", [1, 2]], ["LOAD_CONST", [2, 62]], ["BUILTIN", ["math.pow", 1, 2, 3]], ["PRINTLN", 3],
+            ["LOAD_CONST", [2, 63]], ["BUILTIN", ["math.pow", 1, 2, null]], ["HALT", null]
+        ]),
+    );
+    assert!(is_fast(&program(&text)));
+    assert_eq!(run_both(&text), "HÉLLO\n5\n1.4142135623730951\n4611686018427387904\nRuntime error: integer overflow\n");
+}
+
+#[test]
+fn builtin_failures_have_their_messages() {
+    let cases = [
+        (json!([["LOAD_CONST", [0, "x1"]], ["BUILTIN", ["strings.to_int", 0, 1, 1]], ["HALT", null]]),
+         "cannot turn \"x1\" into an int"),
+        (json!([["LOAD_CONST", [0, "abc"]], ["LOAD_CONST", [1, 2]], ["LOAD_CONST", [2, 9]],
+                ["BUILTIN", ["strings.substring", 0, 3, 3]], ["HALT", null]]),
+         "substring(2, 9) is out of range for a string of length 3"),
+        (json!([["LOAD_CONST", [0, "no/such/file.txt"]], ["BUILTIN", ["files.read", 0, 1, 1]], ["HALT", null]]),
+         "cannot read \"no/such/file.txt\": file not found"),
+    ];
+    for (code, message) in cases {
+        let out = run_both(&main_only(4, code));
+        assert_eq!(out, format!("Runtime error: {message}\n"));
+    }
+}
+
+// ------------------------------------------------------------ arrays
+
+#[test]
+fn arrays_run_in_both_loops() {
+    let text = document(json!({
+        "<main>": {"params": [], "locals": ["g"], "globals": 1, "registers": 8, "code": [
+            ["ARR_LIT", [0, "int", 0, 0]],
+            ["LOAD_CONST", [1, 3]], ["LOAD_CONST", [2, 4]], ["ARR_LIT", [3, "int", 1, 2]],
+            ["ARR_PUSH", [3, 1]], ["PRINTLN", 3], ["ARR_LEN", [4, 3]], ["PRINTLN", 4],
+            ["LOAD_CONST", [4, 1]], ["ARR_GET_INT", [5, 3, 4]], ["ADD_INT_K", [5, 5, 10]],
+            ["ARR_SET", [3, 4, 5]], ["PRINTLN", 3], ["ARR_POP_INT", [5, 3]], ["PRINTLN", 5],
+            ["MOVE", [0, 3]], ["CALL", ["grow", 7, 0, null]], ["PRINTLN", 3], ["EQ", [6, 0, 3]], ["PRINTLN", 6],
+            ["LOAD_CONST", [1, 2]], ["ARR_NEW", [6, "string[]", 1]], ["PRINTLN", 6],
+            ["LOAD_CONST", [2, "a\u{e9}"]], ["ARR_LIT", [7, "string", 2, 1]], ["ARR_PUSH", [7, 2]],
+            ["LOAD_CONST", [4, 0]], ["ARR_SET", [6, 4, 7]], ["PRINTLN", 6],
+            ["ARR_GET_ARR", [5, 6, 4]], ["ARR_POP_STR", [5, 5]], ["PRINTLN", 5], ["PRINTLN", 6],
+            ["LOAD_CONST", [1, 2]], ["ARR_NEW", [5, "float", 1]], ["ARR_NEW", [7, "bool", 1]],
+            ["PRINT", 5], ["PRINTLN", 7], ["HALT", null]]},
+        "grow": {"params": [], "registers": 2, "code": [
+            ["GET_GLOBAL", [0, "g"]], ["LOAD_CONST", [1, 99]], ["ARR_PUSH", [0, 1]], ["RETURN", null]]}
+    }));
+    accepted(&text);
+    assert_eq!(
+        run_both(&text),
+        "[3, 4, 3]\n3\n[3, 14, 3]\n3\n[3, 14, 99]\ntrue\n[[], []]\n[[\"a\u{e9}\", \"a\u{e9}\"], []]\na\u{e9}\n[[\"a\u{e9}\"], []]\n[0.0, 0.0][false, false]\n"
+    );
+}
+
+#[test]
+fn array_errors_are_the_same_in_both_loops() {
+    let cases = [
+        (json!([["LOAD_CONST", [0, 2]], ["ARR_NEW", [1, "int", 0]], ["ARR_GET_INT", [2, 1, 0]], ["HALT", null]]),
+         "index 2 is out of bounds for length 2"),
+        (json!([["LOAD_CONST", [0, -1]], ["ARR_NEW", [1, "int", 0]], ["HALT", null]]), "negative array size -1"),
+        (json!([["LOAD_CONST", [0, 268435457]], ["ARR_NEW", [1, "int", 0]], ["HALT", null]]),
+         "array size 268435457 is too big (at most 268435456)"),
+        (json!([["ARR_LIT", [1, "bool", 0, 0]], ["ARR_POP_BOOL", [2, 1]], ["HALT", null]]), "pop() on an empty array"),
+        // Kinds that do not match: only possible in hand-written bytecode.
+        (json!([["ARR_LIT", [1, "int", 0, 0]], ["LOAD_CONST", [0, "s"]], ["ARR_PUSH", [1, 0]], ["HALT", null]]),
+         "array element type mismatch in ARR_PUSH"),
+        (json!([["LOAD_CONST", [0, 0]], ["ARR_NEW", [1, "float", 0]], ["ARR_GET_INT", [2, 1, 0]], ["HALT", null]]),
+         "array element type mismatch in ARR_GET_INT"),
+        (json!([["LOAD_CONST", [0, 1]], ["ARR_NEW", [1, "int", 0]], ["LOAD_CONST", [0, 0]],
+                ["LOAD_CONST", [2, 1.5]], ["ARR_SET", [1, 0, 2]], ["HALT", null]]),
+         "array element type mismatch in ARR_SET"),
+    ];
+    for (code, message) in cases {
+        let text = main_only(3, code);
+        accepted(&text);
+        let out = run_both(&text);
+        assert_eq!(out, format!("Runtime error: {}\n", message), "{}", text);
+    }
+}
+
+#[test]
+fn malformed_builtins_fail_when_reached() {
+    let cases = [
+        (json!([["BUILTIN", ["math.nope", 0, 1, 1]], ["HALT", null]]), "Unknown builtin 'math.nope'"),
+        (json!([["BUILTIN", ["math.sqrt", 0, 2, 1]], ["HALT", null]]), "Builtin 'math.sqrt' expected 1 argument(s), got 2"),
+        (json!([["BUILTIN", ["math.sqrt", 2, 1, 0]], ["HALT", null]]), "Invalid BUILTIN argument"),
+        (json!([["BUILTIN", ["files.write", 0, 2, 1]], ["HALT", null]]), "Builtin 'files.write' returns nothing"),
+    ];
+    for (code, message) in cases {
+        let out = run_both(&main_only(2, code));
+        assert!(out.starts_with("Runtime error: ") && out.contains(message), "{}", out);
+    }
+}
+
+#[test]
+fn array_instructions_are_checked() {
+    // verify: the array operand must be an array, the index an int.
+    refused(&main_only(2, json!([["LOAD_CONST", [0, 1]], ["ARR_LEN", [1, 0]], ["HALT", null]])));
+    refused(&main_only(3, json!([["ARR_LIT", [0, "int", 0, 0]], ["LOAD_CONST", [1, 1.0]],
+                                 ["ARR_GET_INT", [2, 0, 1]], ["HALT", null]])));
+    refused(&main_only(2, json!([["LOAD_CONST", [0, 1.0]], ["ARR_LIT", [1, "int", 0, 1]], ["HALT", null]])));
+    // The checked loop says what is wrong.
+    let out = run_both(&main_only(2, json!([["LOAD_CONST", [0, 1]], ["ARR_LEN", [1, 0]], ["HALT", null]])));
+    assert!(out.starts_with("Runtime error: ") && out.contains("ARR_LEN"), "{}", out);
+    // Malformed: unknown element type, elements outside the window, wrong length.
+    for code in [
+        json!([["ARR_NEW", [0, "nope", 0]], ["HALT", null]]),
+        json!([["ARR_NEW", [0, "int[", 0]], ["HALT", null]]),
+        json!([["ARR_LIT", [0, "int", 1, 5]], ["HALT", null]]),
+        json!([["ARR_LIT", [0, "int", 0]], ["HALT", null]]),
+        json!([["ARR_SET", [0, 1]], ["HALT", null]]),
+        json!([["ARR_POP_INT", 0], ["HALT", null]]),
+    ] {
+        let out = run_both(&main_only(2, code.clone()));
+        assert!(out.starts_with("Runtime error: Invalid instruction"), "{} -> {}", code, out);
+    }
+}
+
+#[test]
+fn verify_checks_builtin_argument_types() {
+    // An int where math.sqrt needs a float: only the checked loop runs it.
+    let text = main_only(2, json!([["LOAD_CONST", [0, 2]], ["BUILTIN", ["math.sqrt", 0, 1, 1]], ["PRINTLN", 1], ["HALT", null]]));
+    refused(&text);
+    assert_eq!(run_both(&text), "Runtime error: Operator 'math.sqrt' cannot be applied to int\n");
+    // The result type is known: a float, so ADD_FLOAT on it is fine.
+    accepted(&main_only(2, json!([["LOAD_CONST", [0, 2.0]], ["BUILTIN", ["math.sqrt", 0, 1, 1]],
+        ["ADD_FLOAT", [1, 1, 1]], ["PRINTLN", 1], ["HALT", null]])));
+    refused(&main_only(2, json!([["LOAD_CONST", [0, 2.0]], ["BUILTIN", ["math.sqrt", 0, 1, 1]],
+        ["ADD_INT", [1, 1, 1]], ["PRINTLN", 1], ["HALT", null]])));
+}
+
+#[test]
+fn builtin_table_fits_every_engine() {
+    for b in crate::builtins::BUILTINS {
+        // The fast loop passes at most 3 arguments.
+        assert!(b.params.len() <= 3, "{}", b.name);
+        assert!(!b.params.contains(&crate::builtins::Ty::Void), "{}", b.name);
+        #[cfg(feature = "native")]
+        assert!(
+            crate::native::jit::runtime_symbols().iter().any(|(name, _)| *name == b.symbol),
+            "{} is missing from jit::runtime_symbols",
+            b.symbol
+        );
+    }
+}
+
+#[test]
+fn runtime_errors_name_the_module_file() {
+    let text = json!({"format": "gxb", "version": BYTECODE_VERSION, "source": "main.gx", "functions": {
+        "<main>": {"params": [], "registers": 2, "code": [["LOAD_CONST", [0, 1]], ["CALL", ["m.f", 0, 1, 1]], ["HALT", null]],
+                   "lines": [[1, 3, 9, 6]]},
+        "m.f": {"params": ["x"], "registers": 2, "code": [["DIV_INT_K", [1, 0, 0]], ["RETURN", 1]],
+                "lines": [[0, 2, 12, 5, {"file": "m.gx", "inlined": [["<main>", 7, 1, 4, "other.gx"]]}]]}
+    }})
+    .to_string();
+    let info = crate::run_bytecode(&text, &mut Vec::new()).unwrap_err();
+    assert_eq!(info.file.as_deref(), Some("m.gx"));
+    assert_eq!(info.plain(), "division by zero at m.gx:2:12");
+    let files: Vec<Option<&str>> = info.stack.iter().map(|f| f.file.as_deref()).collect();
+    // The inlined call is in other.gx; the real call in main.gx.
+    assert_eq!(files, vec![Some("other.gx"), Some("main.gx")]);
+}
+
+#[test]
+fn array_inside_itself_prints() {
+    // Only hand-written bytecode can put an array inside itself.
+    let text = main_only(2, json!([
+        ["ARR_LIT", [0, "int[]", 0, 0]], ["ARR_PUSH", [0, 0]], ["ARR_LIT", [1, "int", 1, 0]],
+        ["ARR_PUSH", [0, 1]], ["PRINTLN", 0], ["HALT", null]]));
+    accepted(&text);
+    assert_eq!(run_both(&text), "[[...], []]\n");
+}
+
+#[test]
+fn arrays_are_collected() {
+    // 3000 arrays of 1000 ints (24 MB in all), each garbage after one round,
+    // and a cycle of two arrays that nothing reaches.
+    let rounds = if cfg!(miri) { 20 } else { 3000 };
+    let text = document(json!({
+        "<main>": {"params": [], "registers": 6, "code": [
+            ["LOAD_CONST", [0, 0]], ["LOAD_CONST", [1, 1000]],
+            ["ARR_NEW", [2, "int", 1]], ["ARR_PUSH", [2, 0]],
+            ["ARR_LIT", [3, "int[]", 0, 0]], ["ARR_LIT", [4, "int[]", 3, 1]], ["ARR_PUSH", [3, 4]],
+            ["LOAD_CONST", [5, "s"]], ["CONCAT_K", [5, 5, "t"]], ["ARR_LIT", [5, "string", 5, 1]],
+            ["INC_JUMP_IF_LT_INT_K", [0, rounds, 2]],
+            ["ARR_LEN", [0, 2]], ["PRINTLN", 0], ["HALT", null]]}
+    }));
+    accepted(&text);
+    assert_eq!(run_both(&text), "1001\n");
+    check_memory(&text, 8_000_000);
+}
+
+// ------------------------------------------------------------ objects
+
+/// A document with a class table.
+fn with_classes(classes: Json, functions: Json) -> String {
+    json!({"format": "gxb", "version": BYTECODE_VERSION, "classes": classes, "functions": functions}).to_string()
+}
+
+fn point_class() -> Json {
+    json!({"P": {"fields": [["x", "int"], ["f", "float"], ["b", "bool"], ["s", "string"], ["c", "char"],
+                            ["next", "P"], ["cs", "char[]"]]}})
+}
+
+#[test]
+fn objects_run_in_both_loops() {
+    let text = with_classes(point_class(), json!({
+        "<main>": {"params": [], "registers": 6, "code": [
+            ["OBJ_NEW", [0, "P"]], ["PRINTLN", 0],
+            ["LOAD_CONST", [1, 7]], ["OBJ_SET", [0, "P", 0, 1]],
+            ["LOAD_CONST", [1, 2.5]], ["OBJ_SET", [0, "P", 1, 1]],
+            ["LOAD_CONST", [1, true]], ["OBJ_SET", [0, "P", 2, 1]],
+            ["LOAD_CONST", [1, "hi"]], ["OBJ_SET", [0, "P", 3, 1]],
+            ["LOAD_CONST", [1, 120]], ["OBJ_SET", [0, "P", 4, 1]],
+            ["OBJ_SET", [0, "P", 5, 0]],
+            ["LOAD_CONST", [2, 98]], ["ARR_LIT", [1, "int", 2, 1]], ["OBJ_SET", [0, "P", 6, 1]],
+            ["PRINTLN", 0],
+            ["OBJ_GET_REF", [2, 0, "P", 5]], ["OBJ_GET_INT", [3, 2, "P", 0]], ["PRINTLN", 3],
+            ["OBJ_GET_STR", [3, 0, "P", 3]], ["PRINTLN", 3],
+            ["OBJ_GET_FLOAT", [3, 0, "P", 1]], ["PRINTLN", 3],
+            ["OBJ_GET_BOOL", [3, 0, "P", 2]], ["PRINTLN", 3],
+            ["OBJ_NULL", [4]], ["PRINTLN", 4], ["EQ", [5, 4, 4]], ["PRINTLN", 5], ["EQ", [5, 0, 2]], ["PRINTLN", 5],
+            ["OBJ_CHECK", [0, "P"]],
+            ["LOAD_CONST", [1, 2]], ["ARR_NEW", [5, "P", 1]], ["PRINTLN", 5],
+            ["OBJ_CHECK", [4, "P"]], ["HALT", null]]}
+    }));
+    accepted(&text);
+    assert_eq!(
+        run_both(&text),
+        "P{x: 0, f: 0.0, b: false, s: \"\", c: '\0', next: null, cs: null}\n\
+         P{x: 7, f: 2.5, b: true, s: \"hi\", c: 'x', next: P{...}, cs: ['b']}\n\
+         7\nhi\n2.5\ntrue\nnull\ntrue\ntrue\n[null, null]\nRuntime error: null object\n"
+    );
+}
+
+#[test]
+fn object_errors_are_the_same_in_both_loops() {
+    let cases = [
+        (json!([["OBJ_NULL", [0]], ["OBJ_GET_INT", [1, 0, "P", 0]], ["HALT", null]]), "null object"),
+        (json!([["OBJ_NULL", [0]], ["LOAD_CONST", [1, 1]], ["OBJ_SET", [0, "P", 0, 1]], ["HALT", null]]), "null object"),
+        (json!([["ARR_LIT", [0, "int", 0, 0]], ["OBJ_GET_INT", [1, 0, "P", 0]], ["HALT", null]]),
+         "object type mismatch in OBJ_GET_INT"),
+        (json!([["OBJ_NEW", [0, "Q"]], ["OBJ_GET_INT", [1, 0, "P", 0]], ["HALT", null]]),
+         "object type mismatch in OBJ_GET_INT"),
+        (json!([["OBJ_NEW", [0, "Q"]], ["OBJ_CHECK", [0, "P"]], ["HALT", null]]), "object type mismatch in OBJ_CHECK"),
+        (json!([["OBJ_NULL", [0]], ["ARR_LEN", [1, 0]], ["ARR_GET_INT", [1, 0, 1]], ["HALT", null]]), "ARR_GET_INT"),
+        // Malformed: unknown class, field out of range, wrong kind for the field.
+        (json!([["OBJ_NEW", [0, "R"]], ["HALT", null]]), "Invalid instruction"),
+        (json!([["OBJ_NEW", [0, "P"]], ["OBJ_GET_INT", [1, 0, "P", 9]], ["HALT", null]]), "Invalid instruction"),
+        (json!([["OBJ_NEW", [0, "P"]], ["OBJ_GET_STR", [1, 0, "P", 0]], ["HALT", null]]), "Invalid instruction"),
+    ];
+    for (code, message) in cases {
+        let classes = json!({"P": {"fields": [["x", "int"]]}, "Q": {"fields": [["x", "int"]]}});
+        let text = with_classes(classes, json!({"<main>": {"params": [], "registers": 2, "code": code}}));
+        let out = run_both(&text);
+        assert!(out.starts_with("Runtime error: ") && out.contains(message), "{} -> {}", text, out);
+    }
+}
+
+#[test]
+fn verify_types_object_fields() {
+    let classes = json!({"P": {"fields": [["x", "int"], ["s", "string"]]}});
+    let code = |c: Json| with_classes(classes.clone(), json!({"<main>": {"params": [], "registers": 3, "code": c}}));
+    accepted(&code(json!([["OBJ_NEW", [0, "P"]], ["OBJ_GET_INT", [1, 0, "P", 0]], ["ADD_INT", [1, 1, 1]],
+                          ["OBJ_GET_STR", [2, 0, "P", 1]], ["CONCAT", [2, 2, 2]], ["HALT", null]])));
+    // A string into an int field, an int field used as a string, a field of an int.
+    refused(&code(json!([["OBJ_NEW", [0, "P"]], ["LOAD_CONST", [1, "a"]], ["OBJ_SET", [0, "P", 0, 1]], ["HALT", null]])));
+    refused(&code(json!([["OBJ_NEW", [0, "P"]], ["OBJ_GET_INT", [1, 0, "P", 0]], ["CONCAT", [1, 1, 1]], ["HALT", null]])));
+    refused(&code(json!([["LOAD_CONST", [0, 1]], ["OBJ_GET_INT", [1, 0, "P", 0]], ["HALT", null]])));
+    // A string into an int field fails in the checked loop too.
+    let text = code(json!([["OBJ_NEW", [0, "P"]], ["LOAD_CONST", [1, "a"]], ["OBJ_SET", [0, "P", 0, 1]], ["HALT", null]]));
+    let (_, result) = run_mode(&program(&text), "checked", u64::MAX);
+    assert!(result.unwrap_err().message.contains("OBJ_SET"));
+}
+
+#[test]
+fn bad_class_tables_are_refused() {
+    for classes in [
+        json!([]),
+        json!({"P": {}}),
+        json!({"P": {"fields": [["x"]]}}),
+        json!({"P": {"fields": [["x", "Nope"]]}}),
+    ] {
+        let text = with_classes(classes, json!({"<main>": {"params": [], "registers": 1, "code": [["HALT", null]]}}));
+        assert!(load(&text, "t.gxb").is_err(), "{text}");
+    }
+}
+
+#[test]
+fn object_cycles_are_collected() {
+    // Two objects that point at each other, made 3000 times, each pair
+    // garbage after one round, each holding a string and an array.
+    let rounds = if cfg!(miri) { 20 } else { 3000 };
+    let classes = json!({"N": {"fields": [["other", "N"], ["s", "string"], ["a", "int[]"]]}});
+    let text = with_classes(classes, json!({
+        "<main>": {"params": [], "registers": 6, "code": [
+            ["LOAD_CONST", [0, 0]], ["LOAD_CONST", [1, 300]],
+            ["OBJ_NEW", [2, "N"]], ["OBJ_NEW", [3, "N"]], ["OBJ_SET", [2, "N", 0, 3]], ["OBJ_SET", [3, "N", 0, 2]],
+            ["LOAD_CONST", [4, "s"]], ["CONCAT_K", [4, 4, "t"]], ["OBJ_SET", [2, "N", 1, 4]],
+            ["ARR_NEW", [5, "int", 1]], ["OBJ_SET", [3, "N", 2, 5]],
+            ["INC_JUMP_IF_LT_INT_K", [0, rounds, 2]],
+            ["OBJ_GET_REF", [2, 3, "N", 0]], ["OBJ_GET_STR", [4, 2, "N", 1]], ["PRINTLN", 4], ["HALT", null]]}
+    }));
+    accepted(&text);
+    assert_eq!(run_both(&text), "st\n");
+    check_memory(&text, 8_000_000);
+}
+
+// ------------------------------------------------------------ Python
+
+/// The bytecode's `"python"` for the Python that runs the compiler
+/// (compiler/py_imports.py), or None without Python 3.
+fn python_section() -> Option<Json> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent()?;
+    let script = "import json, sys; sys.path.insert(0, sys.argv[1]); \
+                  from compiler.py_imports import python_section; print(json.dumps(python_section(None)))";
+    let pythons = match std::env::var("GEXO_PYTHON") {
+        Ok(p) => vec![p],
+        Err(_) => vec!["python3".to_string(), "python".to_string()],
+    };
+    pythons.into_iter().find_map(|python| {
+        let out = std::process::Command::new(python).args(["-c", script]).arg(root).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        serde_json::from_slice(&out.stdout).ok()
+    })
+}
+
+/// Python instructions in both loops, from several threads at once (each
+/// run takes the GIL at its first Python instruction and gives it back at
+/// its end), with Python values freed by the collector.
+#[test]
+fn python_values_in_both_loops_and_threads() {
+    let Some(python) = python_section() else {
+        eprintln!("skipped: no Python 3");
+        return;
+    };
+    let code = json!([
+        ["PY_IMPORT", [0, "math"]], ["LOAD_CONST", [1, 0]], ["LOAD_CONST", [3, 0.0]],
+        ["LOAD_CONST", [5, 2.0]],
+        // 3 = sum of sqrt(i) for i < 2000, as floats; 4 = a py value each round
+        ["INT_TO_FLOAT", [6, 1]],
+        ["PY_CALL_METHOD", [7, 0, "sqrt", [[6, "float"]], "float"]], ["ADD_FLOAT", [3, 3, 7]],
+        ["PY_FROM", [4, [1, "int"]]], ["PY_TO", [2, 4, "int"]],
+        ["ADD_INT_K", [1, 1, 1]], ["JUMP_IF_LT_INT_K", [1, 2000, 4]],
+        ["PRINTLN", 3], ["PRINTLN", 2], ["PY_GETATTR", [4, 0, "pi", "py"]], ["PRINTLN", 4],
+        ["PY_CALL_METHOD", [4, 0, "hypot", [[5, "float"], [1, "int"]], "py"]], ["PY_EQ", [8, 4, 4]],
+        ["PRINTLN", 8], ["LOAD_CONST", [6, "x"]],
+        ["PY_CALL_METHOD", [null, 0, "sqrt", [[6, "string"]], "py"]], ["HALT", null]
+    ]);
+    let mut document: Json = serde_json::from_str(&main_only(9, code)).unwrap();
+    document["python"] = python;
+    let text = document.to_string();
+    let expected = "59605.9117656894\n1999\n3.141592653589793\ntrue\n";
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let text = text.clone();
+            std::thread::spawn(move || {
+                let p = program(&text);
+                for mode in ["checked", "fast", "checked", "fast"] {
+                    let (out, result) = run_mode(&p, mode, u64::MAX);
+                    assert_eq!(out, expected, "{mode}");
+                    let error = result.expect_err("sqrt of a string fails").to_string();
+                    assert!(error.contains("Python error: TypeError"), "{error}");
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+}
+
+// C functions (`C_CALL`).
+#[path = "tests_c.rs"]
+mod c_calls;

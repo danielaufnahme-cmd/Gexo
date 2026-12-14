@@ -1,0 +1,40 @@
+// Arrays with char, break / continue, const and the standard library.
+import math;
+
+const string[] WORDS = ["gexo", "arrays", "", "chars", "stop", "never"];
+
+char[] initials(string[] words) {
+    char[] out = [];
+    for (string w : words) {
+        if (w == "") { continue; }
+        if (w == "stop") { break; }
+        for (char c : ['a', 'c', 'g']) {
+            if (w == "" + c + "exo" || w == "" + c + "rrays" || w == "" + c + "hars") { out.push(c); }
+        }
+    }
+    return out;
+}
+
+char[] letters = initials(WORDS);
+println(letters);
+WORDS[0] = "after";
+println(initials(WORDS));
+char[][] rows = [letters, ['z'], []];
+println(rows);
+string joined = "";
+for (char[] row : rows) {
+    for (char c : row) { joined += c; }
+    joined += "|";
+}
+println(joined);
+float[] roots = [];
+int total = 0;
+for (int round = 0; round < 1000; round++) {
+    char[] temp = new char[3];
+    temp[round % 3] = char(int('a') + round % 26);
+    string text = "" + temp[round % 3];
+    total += len(temp);
+    if (round < 3) { roots.push(math.sqrt(math.to_float(round * round))); println(text); }
+}
+println(total);
+println(roots);

@@ -76,7 +76,10 @@ CASES = [
     ("unterminated string", 'string s = "hello;\n', "unterminated string", (1, 12), 7, 'no closing `"`', 'add a closing `"`', None),
     ("unknown character", "int x = 5 @ 2;", "unexpected character '@'", (1, 11), 1, None, "remove it", None),
     ("single & means &&", "bool a = true & false;", "unexpected character '&'", (1, 15), 1, None, 'for "and" write `&&`', None),
-    ("single quotes", "string s = 'hi';", "unexpected character \"'\"", (1, 12), 1, None, 'strings use double quotes: write `"hi"`', None),
+    ("single quotes", "string s = 'hi';", "a char literal holds only one character", (1, 12), 4, None, 'for text, use double quotes: write `"hi"`', None),
+    ("empty char", "char c = '';", "empty char literal", (1, 10), 2, None, "`' '` for a space", None),
+    ("unknown char escape", "char c = '\\q';", "unknown escape `\\q` in a char literal", (1, 11), 2, "not a known escape", "`\\n`", None),
+    ("unterminated char", "char c = 'a;\n", "unterminated char literal", (1, 10), 3, "never closed", None, None),
     ("hash comment", "# note\n", "unexpected character '#'", (1, 1), 1, None, "comments start with `//`", None),
     ("python colon after if", "int x = 1;\nif x > 0:\n", "unexpected character ':'", (2, 9), 1, None, "Gexo uses braces instead of `:`", None),
     ("python for loop", "for i in range(3):\n", "unexpected character ':'", (1, 18), 1, None, "Gexo for-loops look like", None),
@@ -125,13 +128,55 @@ CASES = [
     ("for without start", "for (; true; ) {\n}\n", "a for-loop needs a start", (1, 6), 1, None, None, None),
     ("for without update", "for (int i = 0; i < 3;) {\n}\n", "a for-loop needs an update", (1, 23), 1, None, None, None),
     ("float without leading digit", "float f = .5;", "a float needs a digit before the `.`", (1, 11), 2, None, "write `0.5`", None),
-    ("import", "import math;", "Gexo has no imports", (1, 1), 6, None, None, None),
+    ("break outside a loop", "int x = 1;\nbreak;\n", "`break` outside of a loop", (2, 1), 5, "not inside a loop", "only works inside a `while` or `for` loop", None),
+    ("continue in a function, outside a loop", "void f() {\n    continue;\n}\n", "`continue` outside of a loop", (2, 5), 8, "not inside a loop", "to leave `f`, use `return`", None),
+    ("break in a function called from a loop", "void f() {\n    break;\n}\nwhile (true) {\n    f();\n}\n", "`break` outside of a loop", (2, 5), 5, None, None, None),
+    ("break with a value", "while (true) {\n    break 1;\n}\n", "expected `;` after `break`, found `1`", (2, 11), 1, None, "`break` takes no value", None),
+    ("assign to a constant", "const int MAX = 10;\nMAX = 5;\n", "cannot assign to `MAX`, because it is a constant", (2, 1), 3, "a constant cannot change", "declare it without `const`", ("`MAX` is declared as a constant here", 1, 11)),
+    ("++ on a constant", "void f() {\n    const int n = 1;\n    n++;\n}\n", "cannot use `++` on `n`, because it is a constant", (3, 5), 1, None, None, ("`n` is declared as a constant here", 2, 15)),
+    ("+= on a global constant in a function", "global const string S = \"a\";\nvoid f() {\n    S += \"b\";\n}\n", "cannot use `+=` on `S`, because it is a constant", (3, 5), 1, None, None, ("`S` is declared as a constant here", 1, 21)),
+    ("constant without a value", "const int MAX;", "the constant `MAX` needs a value", (1, 11), 3, "no value given", "`const int MAX = ...;`", None),
+    ("constant without a type", "const MAX = 10;", "expected a type after `const`, found `MAX`", (1, 7), 3, None, "`const int MAX = ...;`", None),
+    ("const after global", "const global int X = 1;", "`global` comes before `const`", (1, 7), 6, None, "`global const int NAME = ...;`", None),
+    ("char plus int", "char c = 'a';\nchar d = c + 1;\n", "mismatched types: cannot add a char and an int", (2, 10), 5, "char + int", "`char(int(c) + 1)`", None),
+    ("char plus char", "char a = 'a';\nstring s = a + 'b';\n", "mismatched types: cannot add a char and a char", (2, 12), 7, None, "`\"\" + a + 'b'`", None),
+    ("double quotes for a char", 'char c = "x";', "mismatched types: `c` is declared as char, but the value is a string", (1, 10), 3, None, "a char uses single quotes: `'x'`", None),
+    ("char where an int is needed", "char c = 'a';\nint n = c;\n", "mismatched types: `n` is declared as int, but the value is a char", (2, 9), 1, None, "write `int(c)`", None),
+    ("int where a char is needed", "int n = 65;\nchar c = n;\n", "mismatched types: `c` is declared as char, but the value is an int", (2, 10), 1, None, "write `char(n)`", None),
+    ("char compared with an int", "char c = 'a';\nbool b = c < 100;\n", "cannot compare a char and an int with `<`", (2, 10), 7, None, "use `int(c)`", None),
+    ("string() of a char", "char c = 'a';\nstring s = string(c);\n", "cannot convert a char to a string with `string(...)`", (2, 12), 9, "string(char) does not exist", '`"" + c`', None),
+    ("import without a name", 'import "math";', "expected a module name after `import`", (1, 8), 6, None, "import math;", None),
+    ("include", "include math;", "Gexo has no `include`", (1, 1), 7, None, "write `import name;`", None),
+    ("python module not installed", "import py.no_such_module_xyz;", "cannot find the Python module `no_such_module_xyz`", (1, 8), 21, "not installed", "install it with: gexo pip install no_such_module_xyz", None),
+    ("python module with another pip name", "import py.yaml_missing_xyz;\nimport py.cv2;", "cannot find the Python module", (1, 8), 19, None, "gexo pip install yaml_missing_xyz", None),
+    ("python import without a module", "import py;", "`import py;` needs the name of a Python module", (1, 8), 2, "no module named", "import py.math;", None),
+    ("python import alias twice", "import py.math;\nimport py.json as math;", "two imports are both called `math`", (2, 19), 4, None, "with `as`", None),
+    ("python math on a py value", "import py.math;\nfloat x = math.pi * 2.0;", "`*` does not work on py values", (2, 11), 13, "py * float", "`float(math.pi)`", None),
+    ("python value joined to a string", 'import py.math;\nprintln("pi: " + math.pi);', "`+` does not work on py values", (2, 9), 16, None, "`string(math.pi)`", None),
+    ("python item assignment", 'import py.os;\npy e = os.environ;\ne["A"] = "b";', "Gexo cannot assign to a part of a py value yet", (3, 1), 6, None, '`e.__setitem__("A", value)`', None),
+    ("python value to a char", "import py.math;\nchar c = char(math.pi);", "cannot convert a py value to a char", (2, 10), 13, None, "`float(p)`", None),
+    ("object handed to python", "import py.json;\nclass P { int x; }\nprintln(json.dumps(new P()));", "cannot hand a P to Python", (3, 20), 7, None, None, None),
+    ("python items as a char", "import py.math;\nfor (char c : math.pi) { }", "the items of a py value cannot be a char", (2, 11), 1, None, "for (py c : math.pi)", None),
+    ("module not found", "import no_such_module_here;", "cannot find module `no_such_module_here`", (1, 8), 19, "not found", None, None),
+    ("standard module misspelled", "import maths;", "cannot find module `maths`", (1, 8), 5, None, "did you mean the standard module `math`?", None),
+    ("module not imported", "println(math.PI);", "cannot find module `math`", (1, 9), 4, "not imported", "add `import math;`", None),
+    ("unknown module function", "import math;\nprintln(math.sqr(2.0));", "the module `math` has no function `sqr`", (2, 9), 8, None, "did you mean `math.sqrt`?", None),
+    ("unknown module variable", "import math;\nprintln(math.TAU);", "the module `math` has no variable `TAU`", (2, 9), 8, None, None, None),
+    ("module function without its module", "import math;\nprintln(sqrt(2.0));", "cannot find function `sqrt`", (2, 9), 4, None, "did you mean `math.sqrt`?", None),
+    ("module function as a variable", "import math;\nprintln(math.sqrt);", "`math.sqrt` is a function, not a variable", (2, 9), 9, None, None, None),
+    ("wrong type for a builtin", 'import math;\nprintln(math.sqrt(2));', "mismatched types: `math.sqrt` expects a float for `x`, but got an int", (2, 19), 1, None, "write `2.0`", None),
+    ("assign to a module variable", "import math;\nmath.PI = 3.0;", "`math.PI` belongs to the module `math` and cannot be changed from here", (2, 1), 7, None, None, None),
+    ("import after other code", "println(1);\nimport math;", "`import` must come before the rest of the file", (2, 8), 4, None, "move this line up", None),
+    ("same module imported twice", "import math;\nimport math;", "`math` is imported twice", (2, 8), 4, None, None, None),
+    ("builtin outside the standard library", "builtin int f(int x);", "`builtin` functions can only be declared in the standard library", (1, 1), 7, None, None, None),
+    ("method call on a variable", 'string s = "a";\nprintln(s.len());', "`s` is a variable, and Gexo has no `.` member access", (2, 9), 1, None, "strings.len(s)", None),
     ("import of another gexo module", "import gexo.math;", "there is no official module `gexo.math`; the only one so far is `gexo.zen`", (1, 8), 9, "not an official module", None, None),
     ("import gexo alone", "import gexo;", "there is no official module `gexo`", (1, 8), 4, None, None, None),
     ("import inside a block", "void f() {\n    import gexo.zen;\n}\n", "`import` only works at the top level of the file", (2, 5), 6, "inside a block", None, None),
     ("import gexo.zen without ;", "import gexo.zen\nprintln(1);", "missing `;`", (1, 16), 1, None, None, None),
     ("console.log", 'console.log("hi");', "`console` is not part of Gexo", (1, 1), 7, None, "write `println(...);`", None),
-    ("type used as a value", "int x = int(5.5);", "`int` is a type and cannot be used as a value", (1, 9), 3, None, None, None),
+    ("int() of a float", "int x = int(5.5);", "cannot convert a float to an int with `int(...)`", (1, 9), 8, "int(float) does not exist", "between int and float", None),
+    ("type used as a value", "int x = int;", "`int` is a type and cannot be used as a value", (1, 9), 3, None, None, None),
     ("value missing at end of file", "int x =", "expected a value after `=`, found end of file", (1, 8), 1, None, None, None),
     ("name missing at end of file", "int", "expected a name after `int`, found end of file", (1, 4), 1, None, None, None),
     ("return without ;", "void f() {\n    return\n}\n", "missing `;` after `return`", (2, 11), 1, None, None, None),
@@ -143,7 +188,7 @@ CASES = [
     ("number into string", "string s = 5;", "mismatched types", (1, 12), 1, None, 'put it in quotes: `"5"`', None),
     ("unknown variable, did you mean", "int total = 10;\nprintln(totl);", "cannot find variable `totl` in this scope", (2, 9), 4, "not found", "did you mean `total`?", None),
     ("True with capital T", "bool b = True;", "cannot find variable `True`", (1, 10), 4, None, "booleans are lowercase: `true`", None),
-    ("null", "int x = null;", "cannot find variable `null`", (1, 9), 4, None, "Gexo has no null value", None),
+    ("null", "int x = null;", "mismatched types: `x` is declared as int, but the value is `null`", (1, 9), 4, "this is `null`", "it can only be stored where a class type such as `Point` is expected", None),
     ("used before declared", "void f() {\n    println(y);\n    int y = 2;\n}\n", "variable `y` is used before it is declared", (2, 13), 1, None, "move the declaration above this line", ("`y` is declared here, later", 3, 9)),
     ("used after its block ended", "void f() {\n    if (true) {\n        int inner = 1;\n    }\n    println(inner);\n}\n", "cannot find variable `inner`", (5, 13), 5, None, "declare `inner` before that block", ("`inner` was declared here, inside a block that has already ended", 3, 13)),
     ("local of another function", "void a() {\n    int secret = 1;\n}\nvoid b() {\n    println(secret);\n}\n", "cannot find variable `secret`", (5, 13), 6, None, "variables are local to their function", ("a `secret` exists in the function `a`", 2, 9)),
@@ -160,7 +205,7 @@ CASES = [
     ("- on string", 'int x = -"s";', "`-` needs an int or a float, but this is a string", (1, 10), 3, None, None, None),
     ("string + int", 'int age = 30;\nprintln("Age: " + age);', "mismatched types: cannot add a string and an int", (2, 9), 13, "string + int", 'print the parts one after another: `print("Age: "); println(age);`', None),
     ("string - string", 'string s = "a" - "b";', "mismatched types: cannot subtract a string from a string", (1, 12), 9, None, "the only math on strings is `+`", None),
-    ("< on strings", 'bool b = "a" < "b";', "cannot compare a string and a string with `<`", (1, 10), 9, None, "`<` compares numbers only", None),
+    ("< on strings", 'bool b = "a" < "b";', "cannot compare a string and a string with `<`", (1, 10), 9, None, "`<` compares numbers and chars only", None),
     ("&& on int", "int x = 1;\nbool b = x && true;", "`&&` needs a bool on both sides, but the left side is an int", (2, 10), 1, None, "`x != 0`", None),
     ("if condition not bool", "int n = 3;\nif (n) {\n}\n", "the `if` condition must be a bool, but this is an int", (2, 5), 1, "this is an int", "`if (n != 0)`", None),
     ("while condition not bool", 'string s = "x";\nwhile (s) {\n}\n', "the `while` condition must be a bool, but this is a string", (2, 8), 1, None, '`while (s != "")`', None),
@@ -175,14 +220,60 @@ CASES = [
     ("duplicate parameter", "void f(int a, int a) {\n}\n", "duplicate parameter `a` in `f`", (1, 19), 1, None, None, ("first used here", 1, 12)),
     ("nested function", "void outer() {\n    void inner() {\n    }\n}\n", "functions cannot be defined inside other functions", (2, 10), 5, None, "move `inner` out of `outer`", ("inside `outer`, defined here", 1, 6)),
     ("return outside a function", "return 5;", "`return` outside of a function", (1, 1), 6, None, None, None),
-    ("break outside a loop", "int x = 1;\nbreak;\n", "`break` outside of a loop", (2, 1), 5, "not inside a loop", "only works inside a `while` or `for` loop", None),
-    ("continue in a function, outside a loop", "void f() {\n    continue;\n}\n", "`continue` outside of a loop", (2, 5), 8, "not inside a loop", "to leave `f`, use `return`", None),
-    ("break in a function called from a loop", "void f() {\n    break;\n}\nwhile (true) {\n    f();\n}\n", "`break` outside of a loop", (2, 5), 5, None, None, None),
-    ("break with a value", "while (true) {\n    break 1;\n}\n", "expected `;` after `break`, found `1`", (2, 11), 1, None, "`break` takes no value", None),
     ("void function returns a value", "void f() {\n    return 5;\n}\n", "`f` returns nothing (void), so `return` cannot give a value", (2, 12), 1, None, "change the return type of `f` to int", ("`f` is defined here", 1, 1)),
     ("empty return in int function", "int f() {\n    return;\n}\n", "`f` must return an int, but this `return` has no value", (2, 5), 6, None, "write `return 5;`", None),
     ("missing return", "int sign(int x) {\n    if (x > 0) {\n        return 1;\n    }\n}\n", "function `sign` must return a value on all paths", (1, 5), 4, "must return an int", "this `if` has no `else`", ("the function can reach its end here without a `return`", 5, 1)),
     ("return type mismatch", 'int f() {\n    return "x";\n}\n', "mismatched types: `f` returns an int, but this is a string", (2, 12), 3, None, None, ("the return type is set here", 1, 1)),
+    # ---- arrays
+    ("array element type", "int[] xs = [1];\nxs[0] = 2.5;\n", "mismatched types: cannot assign a float to `xs[0]`, which is an int", (2, 9), 3, "this is a float", None, None),
+    ("mixed array literal", "int[] xs = [1, true];\n", "mismatched types: the elements of this array are int, but element 2 is a bool", (1, 16), 4, "this is a bool", None, None),
+    ("empty array without a type", "println([]);\n", "cannot tell the type of an empty array `[]` here", (1, 9), 2, "type unknown", "int[] values = [];", None),
+    ("index of an int", "int n = 3;\nprintln(n[0]);\n", "`[...]` needs an array, but `n` is an int", (2, 9), 1, "this is an int", "new int[size]", None),
+    ("float index", "int[] xs = [1];\nprintln(xs[0.5]);\n", "an array index must be an int, but this is a float", (2, 12), 3, None, None, None),
+    ("length property", "int[] xs = [1];\nprintln(xs.length);\n", "arrays have no field `length`", (2, 12), 6, "not found", "the length of an array is `len(xs)`", None),
+    ("unknown array method", "int[] xs = [1];\nxs.append(2);\n", "arrays have no method `append`", (2, 4), 6, "unknown method", None, None),
+    ("push needs the element type", 'string[] xs = [];\nxs.push(5);\n', "mismatched types: `xs` holds string values, but this is an int", (2, 9), 1, None, None, None),
+    ("sized inner array", "int[][] g = new int[2][3];\n", "only the first size of a nested array can be given", (1, 23), 1, None, "new int[n][]", None),
+    ("for-each element type", "string[] xs = [];\nfor (int x : xs) {\n}\n", "mismatched types: `xs` holds string values, but `x` is declared as int", (2, 10), 1, None, "for (string x : xs)", None),
+    ("colon outside a for-each", "int[] xs = [1];\nint y = xs[0]:\n", "unexpected character ':'", (2, 14), 1, None, None, None),
+    # Classes.
+    ("unknown field", "class P { int x; }\nP p = new P();\nprintln(p.y);\n", "the class `P` has no field `y`", (3, 11), 1, "unknown field", "did you mean `x`?", None),
+    ("unknown method", "class P { int x; int get() { return x; } }\nP p = new P();\np.put();\n", "the class `P` has no method `put`", (3, 3), 3, None, "the methods of `P` are `get`", None),
+    ("constructor arguments", "class P { int x; P(int x) { this.x = x; } }\nP p = new P();\n", "the constructor of `P` expects 1 argument, but 0 were given", (2, 7), 7, None, "new P(x)", None),
+    ("unknown class type", "Pointt p = null;\n", "unknown type `Pointt`", (1, 1), 6, None, "class Pointt", None),
+    ("class used as an object", "class P { int x; }\nprintln(P.x);\n", "`P` is a class, not an object", (2, 9), 1, "a class", "new P(...)", None),
+    ("this outside a class", "println(this);\n", "`this` can only be used inside a method or a constructor", (1, 9), 4, None, None, None),
+    ("this cannot change", "class A { void f() { this = null; } }\n", "`this` cannot be changed", (1, 22), 4, None, "this.x = 1;", None),
+    ("extends", "class A { }\nclass B extends A { }\n", "classes cannot extend other classes yet", (2, 9), 7, None, "inheritance", None),
+    ("nested class", "void f() {\n    class A { }\n}\n", "a class can only be declared at the top level of a file", (2, 5), 5, None, None, None),
+    ("method without return type", "class A {\n    foo() { }\n}\n", "the method `foo` needs a return type", (2, 5), 3, None, "void foo(...)", None),
+    ("constructor returning a value", "class A { A() { return 1; } }\n", "a constructor cannot return a value", (1, 24), 1, None, "return;", None),
+]
+
+# ---- C functions (compiler/c_imports.py, c_extern.py, c_semantic.py)
+CASES += [
+    ("C: missing library", "import c.gexo_surely_missing;\n", "cannot find the C library `gexo_surely_missing`", (1, 8), 21,
+     "not installed", "install it with `", None),
+    ("C: misspelled function", "import c.m;\nfloat x = m.coss(1.0);\n", "the module `m` has no function `coss`", (2, 11), 6,
+     "not found", "did you mean `m.cos`?", None),
+    ("C: short name", "import c.sqlite3;\nsqlite3.open(\":memory:\", null);\n", "the module `sqlite3` has no function `open`",
+     (2, 1), 12, None, "did you mean `sqlite3.sqlite3_open`? C functions keep their full C names", None),
+    ("C: variadic call", "import c.libc;\nlibc.printf(\"x\");\n", "Gexo cannot call the C function `printf`", (2, 1), 11,
+     "not supported", "a small C wrapper function", None),
+    ("C: variadic extern", 'extern "c" int printf(const char *f, ...);\n', "variadic C functions (with `...`) cannot be called",
+     (1, 38), 1, "not supported yet", None, None),
+    ("C: unsupported type", 'extern "m" long double cosl(long double x);\n', "unsupported C type: `long double`", (1, 12), 4,
+     "cannot be used here", "Gexo passes", None),
+    ("C: wrong argument", "import c.m;\nfloat x = m.cos(1);\n", "mismatched types: `c.m.cos` expects a float for `x`",
+     (2, 17), 1, "this is an int", None, None),
+    ("C: c.ptr from an int", "import c.libc;\nlibc.free(5);\n", "mismatched types", (2, 11), 1, None,
+     "a `c.ptr` is a C pointer", None),
+    ("C: print a c.ptr", "import c;\nprintln(c.box());\n", "a `c.ptr` cannot be printed", (2, 9), 7, "this is a C pointer",
+     "== null", None),
+    ("C: missing extern library", 'extern "gexo_surely_missing" int f(int x);\n', "cannot find the C library", (1, 8), 21,
+     "not installed", None, None),
+    ("C: missing extern function", 'extern "m" double gexo_no_cos(double x);\nfloat y = gexo_no_cos(1.0);\n',
+     "the C library `m` has no function `gexo_no_cos`", (2, 11), 11, "not in the library", None, None),
 ]
 
 
@@ -313,7 +404,130 @@ def test_runtime_error_rendering():
         os.remove(path)
 
 
+def test_array_runtime_errors_in_every_engine():
+    """Array errors look like the other runtime errors (place, caret, help),
+    whichever engine runs the program."""
+    source = "int[] xs = [1, 2, 3];\nint i = 3;\nprintln(xs[i]);\n"
+    with tempfile.NamedTemporaryFile("w", suffix=".gx", delete=False) as tmp:
+        tmp.write(source)
+        path = tmp.name
+    try:
+        for mode in ("checked", "fast", "jit"):
+            result = subprocess.run([sys.executable, "gexo.py", "run", path], cwd=ROOT_DIR,
+                                    capture_output=True, text=True,
+                                    env=dict(os.environ, GVM_MODE=mode))
+            out = result.stdout + result.stderr
+            assert result.returncode == 1, (mode, out)
+            assert out.startswith("error: index 3 is out of bounds for length 3"), (mode, out)
+            assert f"--> {path}:3:9" in out, (mode, out)
+            assert "^^^^^ this index is out of bounds" in out, (mode, out)
+            assert "help: the array has 3 elements: valid indexes are 0 to 2" in out, (mode, out)
+    finally:
+        os.remove(path)
+
+
+def test_null_object_errors_in_every_engine():
+    """A field or method of null: the error underlines the null object."""
+    source = ("class Node {\n    int value;\n    Node next;\n    int second() { return next.value; }\n}\n"
+              "Node n = new Node();\nprintln(n.second());\n")
+    with tempfile.NamedTemporaryFile("w", suffix=".gx", delete=False) as tmp:
+        tmp.write(source)
+        path = tmp.name
+    try:
+        for mode in ("checked", "fast", "jit"):
+            result = subprocess.run([sys.executable, "gexo.py", "run", path], cwd=ROOT_DIR,
+                                    capture_output=True, text=True,
+                                    env=dict(os.environ, GVM_MODE=mode))
+            out = result.stdout + result.stderr
+            assert result.returncode == 1, (mode, out)
+            assert out.startswith("error: null object"), (mode, out)
+            assert f"--> {path}:4:27" in out, (mode, out)
+            assert "^^^^ this object is null" in out, (mode, out)
+            assert "help: set it to an object first (`new ...`), or check `!= null` before using it" in out, (mode, out)
+            assert f"note: called from `main` at {path}:7:9" in out, (mode, out)
+    finally:
+        os.remove(path)
+
+
+def test_python_errors_in_every_engine():
+    """A Python exception is a runtime error at the Python call, in every
+    engine and in an executable."""
+    source = 'import py.json;\nvoid parse(string text) {\n    py value = json.loads(text);\n}\nparse("{oops");\n'
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "t.gx")
+        with open(path, "w") as f:
+            f.write(source)
+        for mode in ("checked", "fast", "jit"):
+            result = subprocess.run([sys.executable, "gexo.py", "run", path], cwd=ROOT_DIR,
+                                    capture_output=True, text=True,
+                                    env=dict(os.environ, GVM_MODE=mode))
+            out = result.stdout + result.stderr
+            assert result.returncode == 1, (mode, out)
+            assert out.startswith("error: Python error: JSONDecodeError: Expecting property name"), (mode, out)
+            assert f"--> {path}:3:16" in out, (mode, out)
+            assert "^ Python raised an exception here" in out, (mode, out)
+            assert f"note: called from `main` at {path}:5:1" in out, (mode, out)
+        # Python cannot be loaded: a clean error, not a crash.
+        result = subprocess.run([sys.executable, "gexo.py", "run", path], cwd=ROOT_DIR,
+                                capture_output=True, text=True,
+                                env=dict(os.environ, GEXO_PYTHON_LIB=os.path.join(folder, "nothing.so")))
+        out = result.stdout + result.stderr
+        assert result.returncode == 1, out
+        assert out.startswith("error: Python is not available: cannot load the Python library"), out
+        assert "help: Gexo loads the Python that built the program" in out, out
+
+
+def test_missing_library_names_the_command_for_each_system():
+    source = "import c.sqlite3_gexo_missing;\n"
+    want = {
+        "arch": "sudo pacman -S sqlite3_gexo_missing", "debian": "sudo apt install libsqlite3_gexo_missing-dev",
+        "fedora": "sudo dnf install sqlite3_gexo_missing-devel", "macos": "brew install sqlite3_gexo_missing",
+        "windows": "`sqlite3_gexo_missing.dll`",
+    }
+    old = os.environ.get("GEXO_OS")
+    try:
+        for system, command in want.items():
+            os.environ["GEXO_OS"] = system
+            _, text = rendered(source)
+            help = text.split("\nhelp: ", 1)[1]
+            assert command in help, (system, text)
+    finally:
+        if old is None:
+            os.environ.pop("GEXO_OS", None)
+        else:
+            os.environ["GEXO_OS"] = old
+    # The known packages have their real names.
+    from compiler import c_imports
+    assert c_imports.package_name("sqlite3", "arch") == "sqlite"
+    assert c_imports.package_name("sqlite3", "debian") == "libsqlite3-dev"
+    assert c_imports.package_name("sqlite3", "fedora") == "sqlite-devel"
+    assert c_imports.package_name("sqlite3", "macos") == "sqlite"
+
+
+def test_c_runtime_errors_in_every_engine():
+    source = "import c.libc;\nint big = 5000000000;\nprintln(libc.abs(big));\n"
+    with tempfile.NamedTemporaryFile("w", suffix=".gx", delete=False) as tmp:
+        tmp.write(source)
+        path = tmp.name
+    try:
+        for mode in ("checked", "fast", "jit"):
+            result = subprocess.run([sys.executable, "gexo.py", "run", path], cwd=ROOT_DIR,
+                                    capture_output=True, text=True, env=dict(os.environ, GVM_MODE=mode))
+            out = result.stdout + result.stderr
+            assert result.returncode == 1, (mode, out)
+            assert out.startswith("error: 5000000000 does not fit in the C type `int`"), (mode, out)
+            assert f"--> {path}:3:9" in out and "^^^^^^^^^^^^^ this number does not fit the C parameter" in out, (mode, out)
+            assert "help: check the value before the call" in out, (mode, out)
+    finally:
+        os.remove(path)
+
+
 TESTS = [
+    test_python_errors_in_every_engine,
+    test_missing_library_names_the_command_for_each_system,
+    test_c_runtime_errors_in_every_engine,
+    test_null_object_errors_in_every_engine,
+    test_array_runtime_errors_in_every_engine,
     test_runtime_error_rendering,
     test_tabs_keep_caret_aligned,
     test_multiline_expression_underlines_first_line,

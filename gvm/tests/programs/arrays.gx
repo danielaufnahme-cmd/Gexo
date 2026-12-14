@@ -1,0 +1,33 @@
+// Arrays in every engine: literals, new, index, push/pop, len, nesting,
+// references, globals, parameters, results and for-each.
+int[] squares(int n) {
+    int[] out = new int[n];
+    for (int i = 0; i < n; i++) { out[i] = i * i; }
+    return out;
+}
+global int[] seen;
+void see(int v) { seen.push(v); }
+
+int[] xs = squares(5);
+println(xs);
+xs[1] += 10; xs[2]++; xs[3] -= 1;
+println(xs); println(len(xs)); println(xs.pop()); println(xs);
+int[] ys = xs;
+ys.push(-1);
+println(xs == ys); println(xs);
+for (int x : xs) { see(x * 2); }
+println(seen);
+float[] fs = [0.5, 1.0 / 3.0];
+fs.push(2.0);
+fs[0] *= 4.0;
+println(fs);
+bool[] flags = new bool[3];
+flags[1] = true;
+println(flags);
+int[][] grid = new int[2][];
+grid[0] = [1, 2]; grid[1].push(3);
+grid[1][0] += grid[0][1];
+println(grid); println(len(grid[1]));
+int total = 0;
+for (int[] row : grid) { for (int v : row) { total += v; } }
+println(total);

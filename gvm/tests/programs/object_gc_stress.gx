@@ -1,0 +1,25 @@
+// Many short-lived objects in cycles (each pair points at each other) with
+// string fields: memory stays bounded (the GC frees them, strings too).
+import strings;
+class Pair {
+    Pair other;
+    string label;
+    int[] data;
+    Pair(string label) { this.label = label; }
+}
+Pair[] keep = new Pair[4];
+int total = 0;
+for (int i = 0; i < 200000; i++) {
+    Pair a = new Pair("a" + "x");
+    Pair b = new Pair("b" + "y");
+    a.other = b;
+    b.other = a;
+    a.data = new int[32];
+    a.data[i % 32] = i;
+    b.label += "!";
+    keep[i % 4] = b;
+    total += a.data[i % 32] + strings.len(b.other.label);
+}
+println(total);
+println(keep[0].label);
+println(keep[3].other.label);

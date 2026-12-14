@@ -1,0 +1,11 @@
+10
+8
+20 30 35 40 50 60 70 80 
+Person{name: "anon", height: 0.0, active: true, initial: 'a', letters: [], tags: []}
+Hi Ann!!
+Person{name: "Ann!", height: 1.75, active: true, initial: 'a', letters: ['x', 'y'], tags: ["a"]}
+true
+false
+Node{value: 1, next: Node{...}}
+[null, null]
+3

@@ -1,0 +1,25 @@
+import math;
+import strings;
+
+// Standard library builtins in every engine (strings are refcounted).
+string text = "  Héllo, Wörld  ";
+string trimmed = strings.trim(text);
+println(strings.upper(trimmed));
+println(strings.lower(trimmed));
+println(strings.len(trimmed));
+println(strings.index_of(trimmed, "W"));
+println(strings.substring(trimmed, 7, 12));
+println(strings.replace(trimmed, "l", "L"));
+println(strings.starts_with(trimmed, "Hé"));
+println(strings.ends_with(trimmed, "x"));
+string list = "";
+for (int i = 0; i < 6; i++) {
+    list = list + strings.from_int(math.pow(i, 3)) + " ";
+    strings.upper(list);
+}
+println(strings.trim(list));
+println(strings.to_int(" 41 ") + 1);
+println(strings.to_float("0.5") + math.sqrt(2.0));
+println(strings.from_float(math.floor(-2.5)));
+println(math.to_int(math.round(2.5)) + math.max(3, 9));
+println(strings.repeat("ab", 3));

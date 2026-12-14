@@ -1,0 +1,13 @@
+// Many short-lived arrays: memory stays bounded (the GC frees them).
+int[][] keep = new int[8][];
+int total = 0;
+for (int i = 0; i < 300000; i++) {
+    int[] xs = new int[64];
+    xs[i % 64] = i;
+    string[] s = ["a", "b" + "c"];
+    s.push("d");
+    keep[i % 8] = [i, len(s)];
+    total += xs[i % 64];
+}
+println(total);
+println(keep);

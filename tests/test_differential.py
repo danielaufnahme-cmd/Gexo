@@ -10,9 +10,15 @@ Every program runs eight ways: optimized and plain bytecode
 checked loop (GVM_MODE=checked), as machine code from the JIT
 (GVM_MODE=jit) and as a standalone executable (gvm --native-out, what
 `gexo build --native` makes). All must print the same. The
+ARRAY_PROGRAMS carry their expected output with them. The
 OPTIMIZER_PROGRAMS have no recorded output: there the plain bytecode on the
-checked loop is the reference. The FEATURE_PROGRAMS (break/continue: newer
-than the old GVM) have outputs checked by hand in FEATURE_EXPECTED.
+checked loop is the reference. The FEATURE_PROGRAMS (break/continue,
+const, char: newer than the old GVM) have outputs checked by hand in
+FEATURE_EXPECTED. The MIXED_PROGRAMS (arrays with char, break/continue,
+const, the standard library and modules) and the CLASS_PROGRAMS carry
+their expected output. The C_PROGRAMS (tests/c_programs.py: C functions
+from libc, libm and, where installed, SQLite) do too, and the
+C_PY_PROGRAMS use C and Python together.
 
     python tests/test_differential.py
 """
@@ -32,8 +38,20 @@ from compiler.codegen import CodeGenerator  # noqa: E402
 from compiler.lexer import lex  # noqa: E402
 from compiler.parser import Parser  # noqa: E402
 from compiler.semantic import SemanticAnalyzer  # noqa: E402
-from differential_programs import FEATURE_PROGRAMS, OPTIMIZER_PROGRAMS, PROGRAMS  # noqa: E402
+from differential_programs import (  # noqa: E402
+    ARRAY_PROGRAMS, CLASS_PROGRAMS, FEATURE_PROGRAMS, MIXED_PROGRAMS, OPTIMIZER_PROGRAMS, PROGRAMS,
+    PY_PROGRAMS,
+)
 from gexo import bytecode_document, find_gvm  # noqa: E402
+from c_programs import (  # noqa: E402
+    C_PROGRAMS, C_PY_PROGRAMS, C_PY_SQLITE_PROGRAMS, SQLITE_PROGRAMS, has_library,
+)
+
+if has_library("sqlite3"):
+    C_PROGRAMS = C_PROGRAMS + SQLITE_PROGRAMS
+    C_PY_PROGRAMS = C_PY_PROGRAMS + C_PY_SQLITE_PROGRAMS
+else:
+    print("SKIP: the SQLite programs (the C library sqlite3 is not installed)")
 
 EXPECTED = {
     'int maths': '12\n22\n-85\n-3\n2\n-3\n-2\n3\n2\n20\n20\n14\n-14\n68\n68\n4\n1\n-17\n17\n9223372036854775807\n-9223372036854775808\n',
@@ -68,20 +86,31 @@ EXPECTED = {
 
 FEATURE_EXPECTED = {
     'break and continue': '1 2 4 5 7 8 10 \n0246810\n20,16,8,4,\n/0/0/02/023/\n8\n431\n2525\n3\n',
+    'constants': '12\n6.0\ngexo:x\n0123\nquiet\n10\n71\n#\n-9223372036854775808\n',
+    'chars': "a\n'\\\t\n0\n97\n233\n128512\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\na<a>a!\nACEGI\nf\nλ\n😀!\n14\n",
+    'invalid char error': 'A\nRuntime error: invalid character code at line 5, column 9\n',
 }
 
 
-def compile_program(source, optimize):
+def compile_program(source, optimize, files=None):
+    """`files`: other modules ({"name.gx": source}) next to the program."""
     program = Parser(lex(source)).parse_program()
-    SemanticAnalyzer().analyze(program)
-    return CodeGenerator(optimize=optimize).generate(program)
+    if not files:
+        SemanticAnalyzer().analyze(program)
+        return CodeGenerator(optimize=optimize).generate(program)
+    with tempfile.TemporaryDirectory() as folder:
+        for name, text in files.items():
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(text)
+        SemanticAnalyzer(os.path.join(folder, "main.gx")).analyze(program)
+        return CodeGenerator(optimize=optimize).generate(program)
 
 
-def run(source, optimize=True, mode="fast"):
+def run(source, optimize=True, mode="fast", files=None):
     """Output of the program. mode "fast" also checks that the GVM can use
     its fast loop (compiler output always can), "jit" that it can compile
     it. "native" builds an executable and runs that."""
-    bytecode = json.dumps(bytecode_document(compile_program(source, optimize)))
+    bytecode = json.dumps(bytecode_document(compile_program(source, optimize, files)))
     if mode == "native":
         with tempfile.TemporaryDirectory() as folder:
             exe = os.path.join(folder, "program")
@@ -97,6 +126,30 @@ def run(source, optimize=True, mode="fast"):
         capture_output=True, text=True, env=dict(os.environ, GVM_MODE=mode),
     )
     return result.stdout
+
+
+def run_python_program(source, optimize, mode, files):
+    """Like run(), for the PY_PROGRAMS: the program and its .py files stay
+    in their folder while it runs (Python finds them there)."""
+    with tempfile.TemporaryDirectory() as folder:
+        for name, text in (files or {}).items():
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(text)
+        path = os.path.join(folder, "main.gx")
+        program = Parser(lex(source)).parse_program()
+        SemanticAnalyzer(path).analyze(program)
+        bytecode = json.dumps(bytecode_document(CodeGenerator(optimize=optimize).generate(program)))
+        if mode == "native":
+            exe = os.path.join(folder, "program")
+            build = subprocess.run([find_gvm(), "--native-out", exe, "-"], input=bytecode,
+                                   capture_output=True, text=True)
+            if build.returncode != 0:
+                return "build failed: " + build.stdout + build.stderr
+            if os.name == "nt":
+                exe += ".exe"
+            return subprocess.run([exe], capture_output=True, text=True).stdout
+        return subprocess.run([find_gvm(), "-"], input=bytecode, capture_output=True, text=True,
+                              env=dict(os.environ, GVM_MODE=mode)).stdout
 
 
 WAYS = [(True, "fast"), (True, "checked"), (False, "fast"), (False, "checked"),
@@ -126,6 +179,19 @@ def differences():
             if got != reference:
                 found.append(f"{name} (optimize={optimize}, {mode}):\n"
                              f"  expected {reference!r}\n  got      {got!r}")
+    for name, source, expected, files in ([(n, s, e, None) for n, s, e in ARRAY_PROGRAMS]
+                                          + MIXED_PROGRAMS + CLASS_PROGRAMS + C_PROGRAMS):
+        for optimize, mode in WAYS:
+            got = run(source, optimize, mode, files)
+            if got != expected:
+                found.append(f"{name} (optimize={optimize}, {mode}):\n"
+                             f"  expected {expected!r}\n  got      {got!r}")
+    for name, source, expected, files in PY_PROGRAMS + C_PY_PROGRAMS:
+        for optimize, mode in WAYS:
+            got = run_python_program(source, optimize, mode, files)
+            if got != expected:
+                found.append(f"{name} (optimize={optimize}, {mode}):\n"
+                             f"  expected {expected!r}\n  got      {got!r}")
     return found
 
 
@@ -140,7 +206,10 @@ if __name__ == "__main__":
     found = differences()
     for line in found:
         print("FAIL: " + line)
-    total = (len(PROGRAMS) + len(FEATURE_PROGRAMS)) * len(WAYS) + len(OPTIMIZER_PROGRAMS) * (len(WAYS) - 1)
+    total = ((len(PROGRAMS) + len(FEATURE_PROGRAMS) + len(ARRAY_PROGRAMS) + len(MIXED_PROGRAMS)
+              + len(CLASS_PROGRAMS) + len(PY_PROGRAMS)
+              + len(C_PROGRAMS) + len(C_PY_PROGRAMS)) * len(WAYS)
+             + len(OPTIMIZER_PROGRAMS) * (len(WAYS) - 1))
     print(f"\nResults: {total - len(found)} passed, {len(found)} failed")
     if found:
         sys.exit(1)

@@ -1,0 +1,4 @@
+int[] stack = [1];
+int take(int[] s) { return s.pop(); }
+println(take(stack));
+println(take(stack));

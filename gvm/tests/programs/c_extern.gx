@@ -1,0 +1,12 @@
+// C functions declared by hand.
+extern "m" double cbrt(double x);
+extern "c" {
+    size_t strlen(const char *s);
+    int strcmp(const char *a, const char *b);
+    long long llabs(long long x);
+}
+
+println(cbrt(27.0));
+println(strlen("four"));
+println(strcmp("a", "b") < 0);
+println(llabs(-9000000000));

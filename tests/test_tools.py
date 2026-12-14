@@ -93,6 +93,18 @@ def test_help():
         assert "coffee" not in res.stdout and "origin" not in res.stdout  # hidden
 
 
+def test_pip():
+    # `gexo pip ...` is pip of the Python that runs gexo (the one
+    # `import py.x;` uses); `--version` names that Python.
+    res = cli("pip", "--version")
+    assert res.returncode == 0, res.stdout + res.stderr
+    version = f"python {sys.version_info[0]}.{sys.version_info[1]}"
+    assert res.stdout.startswith("pip ") and version in res.stdout, res.stdout
+    res = cli("pip")
+    assert res.returncode == 1 and "gexo pip install numpy" in res.stdout, res.stdout
+    assert "pip install <pkg>" in cli("help").stdout
+
+
 def test_bare():
     res = cli()
     assert res.returncode == 1
@@ -261,8 +273,61 @@ def test_easter_eggs():
     assert res.returncode == 0 and "Geonex" in res.stdout and "2026" in res.stdout
 
 
+def test_download_gvm():
+    """Prebuilt GVM from a Release: only on an exact tag, checksum checked."""
+    import hashlib
+    import http.server
+    import tarfile
+    import threading
+    target = gexo_tools.gvm_target()
+    if target is None or target.endswith("windows-msvc"):
+        return
+    with tempfile.TemporaryDirectory(dir=BASE) as folder:
+        origin, work, install = make_world(folder)
+        git(install, "remote", "set-url", "origin", "https://github.com/someone/Gexo.git")
+        git(install, "tag", "v0.0.2")
+        site = os.path.join(folder, "site")
+        os.makedirs(os.path.join(site, "v0.0.2"))
+        fake = os.path.join(folder, "gvm")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(fake, 0o755)
+        name = f"gvm-v0.0.2-{target}.tar.gz"
+        archive = os.path.join(site, "v0.0.2", name)
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(fake, arcname="gvm")
+        digest = hashlib.sha256(open(archive, "rb").read()).hexdigest()
+        sums = os.path.join(site, "v0.0.2", "SHA256SUMS")
+
+        handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=site, **k)
+        http.server.SimpleHTTPRequestHandler.log_message = lambda *a: None
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        old = os.environ.get("GEXO_RELEASE_URL")
+        os.environ["GEXO_RELEASE_URL"] = f"http://127.0.0.1:{server.server_port}"
+        exe = os.path.join(install, "gvm", "target", "release", "gvm")
+        try:
+            with open(sums, "w") as f:
+                f.write(f"{'0' * 64}  {name}\n")
+            assert gexo_tools.download_gvm(install, quiet=True) is False  # bad checksum
+            assert not os.path.exists(exe)
+            with open(sums, "w") as f:
+                f.write(f"{digest}  {name}\n")
+            assert gexo_tools.download_gvm(install, quiet=True) is True
+            assert os.path.exists(exe) and os.access(exe, os.X_OK)
+            commit(install, "later.txt")  # no longer exactly on a tag
+            assert gexo_tools.download_gvm(install, quiet=True) is False
+        finally:
+            server.shutdown()
+            if old is None:
+                os.environ.pop("GEXO_RELEASE_URL", None)
+            else:
+                os.environ["GEXO_RELEASE_URL"] = old
+
+
 check("help lists commands and links", test_help)
 check("bare gexo keeps first line, exit 1", test_bare)
+check("gexo pip runs pip of this Python", test_pip)
 check("version command", test_version_cmd)
 check("version rules: X.Y.Z, 0-99, channels", test_version_rules)
 check("pyproject version follows the rules", test_project_version_valid)
@@ -278,6 +343,7 @@ check("update already up to date", test_up_to_date)
 check("update outside a git clone", test_not_a_clone)
 check("bad options", test_bad_option)
 check("hidden coffee and --origin", test_easter_eggs)
+check("prebuilt GVM download from a Release", test_download_gvm)
 
 print(f"\nResults: {passed} passed, {failed} failed")
 if failed:

@@ -1,0 +1,37 @@
+// Python imports (only standard modules): calls, attributes, conversions,
+// None/null, indexing, for-each, py values in arrays and objects.
+import py.math;
+import py.json;
+import py.builtins as b;
+import py.ast;
+
+class Cache {
+    py data;
+}
+
+float hyp(float x, float y) {
+    return math.hypot(x, y);
+}
+
+println(hyp(3.0, 4.0));
+println(math.pi);
+int f = math.floor(7.9);
+println(f * 2);
+py parsed = ast.literal_eval("{'a': [1, 2, 3], 'b': None}");
+println(parsed["a"]);
+println(parsed["b"] == null);
+int total = 0;
+for (int x : parsed["a"]) {
+    total += x;
+}
+println(total);
+println(len(parsed));
+Cache c = new Cache();
+c.data = parsed;
+println(json.dumps(c.data["a"]));
+py[] values = [math.e, py(true), py("text"), null];
+println(values[2]);
+println(b.sorted([3, 1, 2]));
+println(json.dumps([1, 2]) == "[1, 2]");
+string s = math.tau;
+println(s + "!");

@@ -1,0 +1,12 @@
+// A method call on null stops with "null object".
+class Counter {
+    int n;
+    void add() { n++; }
+}
+Counter c = new Counter();
+c.add();
+println(c.n);
+c = null;
+println(c == null);
+c.add();
+println("not reached");

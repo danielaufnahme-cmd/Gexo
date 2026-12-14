@@ -1,0 +1,18 @@
+// Strings inside arrays: shared, replaced, popped, nested.
+string[] names = ["ada", "bob"];
+string s = "cy";
+s += "d";
+names.push(s);
+names[0] += "!";
+string[] same = names;
+same[1] = names[0] + names[2];
+println(names);
+println(names.pop()); println(names);
+string[][] groups = [names, [], ["x"]];
+groups[1].push("y" + "z");
+println(groups);
+string[] empty = new string[2];
+println(empty); println(empty[0] == "");
+string joined = "";
+for (string n : groups[0]) { joined += n + ","; }
+println(joined);

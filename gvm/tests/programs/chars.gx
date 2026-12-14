@@ -1,0 +1,23 @@
+// char: literals, escapes, comparisons, joins and conversions.
+const string LETTERS = "abc";
+global const char STAR = '*';
+char next(char c) { return char(int(c) + 1); }
+char c = 'a';
+println(c);
+println(next(next(c)));
+println(c < 'b' && c != STAR);
+string s = LETTERS + c + '\'' + '\\';
+s += STAR;
+println(s);
+println(int('é'));
+println('😀');
+print('\t');
+println(char(955));
+int total = 0;
+for (int code = int('a'); code <= int('z'); code++) {
+    char letter = char(code);
+    if (letter == 'c') { continue; }
+    if (letter > 'e') { break; }
+    total += code;
+}
+println(total);

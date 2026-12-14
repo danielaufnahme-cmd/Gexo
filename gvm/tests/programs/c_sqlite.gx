@@ -1,0 +1,33 @@
+// SQLite: an in-memory database, a table, rows in and out.
+// (tests/native.rs skips it where libsqlite3 is not installed.)
+import c.sqlite3;
+
+void run(c.ptr db, string sql) {
+    if (sqlite3.sqlite3_exec(db, sql, null, null, null) != sqlite3.SQLITE_OK) {
+        println("error: " + sqlite3.sqlite3_errmsg(db));
+    }
+}
+
+c.ptr box = c.box();
+sqlite3.sqlite3_open(":memory:", box);
+c.ptr db = c.unbox(box);
+
+run(db, "CREATE TABLE people (name TEXT, age INTEGER, height REAL)");
+run(db, "INSERT INTO people VALUES ('Ada', 36, 1.65), ('Linus', 54, 1.77), ('Grace', 85, 1.6)");
+run(db, "INSERT INTO nowhere VALUES (1)");
+
+sqlite3.sqlite3_prepare_v2(db, "SELECT name, age, height FROM people WHERE age > ? ORDER BY age", -1, box, null);
+c.ptr rows = c.unbox(box);
+sqlite3.sqlite3_bind_int(rows, 1, 40);
+while (sqlite3.sqlite3_step(rows) == sqlite3.SQLITE_ROW) {
+    string name = sqlite3.sqlite3_column_text(rows, 0);
+    int age = sqlite3.sqlite3_column_int(rows, 1);
+    float height = sqlite3.sqlite3_column_double(rows, 2);
+    print(name + " ");
+    print(age);
+    print(" ");
+    println(height);
+}
+sqlite3.sqlite3_finalize(rows);
+println(sqlite3.sqlite3_close(db) == sqlite3.SQLITE_OK);
+c.free(box);
