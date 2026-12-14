@@ -14,16 +14,35 @@ SemanticError, as before. Each error carries its Diagnostic in
 import os
 import sys
 
+# The standard library (std/*.gx next to the compiler). Messages name its
+# files `<std>/math.gx`.
+STD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "std")
+STD_PREFIX = "<std>/"
+
+
+def source_file(path):
+    """The file to open for a path as messages show it."""
+    if path and path.startswith(STD_PREFIX):
+        return os.path.join(STD_DIR, *path[len(STD_PREFIX):].split("/"))
+    return path
+
 
 class Note:
     """A secondary message, optionally pointing at a place in the source."""
 
-    def __init__(self, message, line=None, column=None, length=1, label=None):
+    def __init__(self, message, line=None, column=None, length=1, label=None, file=None):
         self.message = message
         self.line = line
         self.column = column
         self.length = length
         self.label = label
+        # The file the place is in when it is not the error's file:
+        # a module's display path, or MAIN_FILE for the main program.
+        self.file = file
+
+
+# Note.file for a place in the main program (whose path only the caller knows).
+MAIN_FILE = object()
 
 
 class Diagnostic:
@@ -155,7 +174,21 @@ def _snippet(lines, line, column, length, label, marker, style, paint, width, pa
     return out
 
 
-def render(diagnostic, source, filename, color=False):
+def _note_source(note, filename, lines, main_path):
+    """The file name and source lines a note points into."""
+    file = note.file
+    if file is MAIN_FILE:
+        file = main_path
+    if file is None or file == filename:
+        return filename, lines
+    try:
+        with open(source_file(file), "r", errors="replace") as f:
+            return file, f.read().splitlines()
+    except (OSError, TypeError):
+        return file, []
+
+
+def render(diagnostic, source, filename, color=False, main_path=None):
     """Render a diagnostic like Rust/Elm: header, location, source, caret, help."""
     paint = _Painter(color)
     lines = source.splitlines()
@@ -186,8 +219,9 @@ def render(diagnostic, source, filename, color=False):
             continue
         out.append(f"{pad} {paint('gutter', '|')}")
         out.append(f"{paint('note', 'note')}: {note.message}")
+        note_file, note_lines = _note_source(note, filename, lines, main_path)
         out += _snippet(
-            lines,
+            note_lines,
             note.line,
             note.column,
             note.length,
@@ -196,7 +230,7 @@ def render(diagnostic, source, filename, color=False):
             "note",
             paint,
             width,
-            filename,
+            note_file,
         )
 
     if diagnostic.help:
@@ -216,12 +250,15 @@ def format_error(error, path, color=None):
     if diagnostic is None:
         kind = "Syntax error" if isinstance(error, SyntaxError) else "Semantic error"
         return f"{kind}: {error}"
+    # An error in an imported module names its file in `error.path`.
+    main_path = path
+    path = getattr(error, "path", None) or path
     try:
-        with open(path, "r", errors="replace") as f:
+        with open(source_file(path), "r", errors="replace") as f:
             source = f.read()
-    except OSError:
+    except (OSError, TypeError):
         source = ""
-    return render(diagnostic, source, path, color=color)
+    return render(diagnostic, source, path, color=color, main_path=main_path)
 
 
 def format_runtime_error(info, source_path=None, color=None):
@@ -235,9 +272,10 @@ def format_runtime_error(info, source_path=None, color=None):
     line, column = info.get("line"), info.get("col")
     filename = info.get("file")
 
-    def place(line, column):
-        if filename:
-            return f"{filename}:{line}:{column}"
+    def place(line, column, file=None):
+        file = file or filename
+        if file:
+            return f"{file}:{line}:{column}"
         return f"line {line}, column {column}"
 
     if line is None or column is None:
@@ -247,7 +285,7 @@ def format_runtime_error(info, source_path=None, color=None):
         if not path:
             continue
         try:
-            with open(path, "r", errors="replace") as f:
+            with open(source_file(path), "r", errors="replace") as f:
                 source = f.read()
             break
         except OSError:
@@ -264,7 +302,7 @@ def format_runtime_error(info, source_path=None, color=None):
         times = f" ({frame['repeat']} times)" if frame.get("repeat", 1) > 1 else ""
         out.append(
             f"{paint('note', 'note')}: called from `{frame['function']}` at "
-            f"{place(frame['line'], frame['col'])}{times}"
+            f"{place(frame['line'], frame['col'], frame.get('file'))}{times}"
         )
     if info.get("more"):
         out.append(f"{paint('note', 'note')}: ... and {info['more']} more calls")

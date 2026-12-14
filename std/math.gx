@@ -1,0 +1,106 @@
+// The standard module `math`: `import math;`, then `math.sqrt(2.0)`.
+//
+// Gexo has no overloading, so where a function exists for ints and for
+// floats, the float version starts with `f`: `abs` / `fabs`, `min` / `fmin`,
+// `max` / `fmax`, `clamp` / `fclamp`, `pow` / `fpow`.
+//
+// `builtin` lines are functions the GVM provides; the rest is plain Gexo.
+
+float PI = 3.141592653589793;
+float E = 2.718281828459045;
+
+// ---- ints
+
+// `-x` of the smallest int does not fit: integer overflow.
+int abs(int x) {
+    if (x < 0) {
+        return -x;
+    }
+    return x;
+}
+
+int min(int a, int b) {
+    if (b < a) {
+        return b;
+    }
+    return a;
+}
+
+int max(int a, int b) {
+    if (b > a) {
+        return b;
+    }
+    return a;
+}
+
+// `x`, but at least `low` and at most `high`.
+int clamp(int x, int low, int high) {
+    if (x < low) {
+        return low;
+    }
+    if (x > high) {
+        return high;
+    }
+    return x;
+}
+
+// `base` to the power `exponent` (0 or more). Integer overflow if the
+// result does not fit; a runtime error for a negative exponent.
+builtin int pow(int base, int exponent);
+
+// ---- floats
+
+float fabs(float x) {
+    if (x < 0.0) {
+        return -x;
+    }
+    return x;
+}
+
+float fmin(float a, float b) {
+    if (b < a) {
+        return b;
+    }
+    return a;
+}
+
+float fmax(float a, float b) {
+    if (b > a) {
+        return b;
+    }
+    return a;
+}
+
+float fclamp(float x, float low, float high) {
+    if (x < low) {
+        return low;
+    }
+    if (x > high) {
+        return high;
+    }
+    return x;
+}
+
+builtin float fpow(float base, float exponent);
+// Square root; `nan` for a negative number.
+builtin float sqrt(float x);
+// Rounding, the result is still a float: `floor(2.7)` is `2.0`.
+builtin float floor(float x);
+builtin float ceil(float x);
+// Halves round away from zero: `round(2.5)` is `3.0`, `round(-2.5)` is `-3.0`.
+builtin float round(float x);
+// Angles in radians.
+builtin float sin(float x);
+builtin float cos(float x);
+builtin float tan(float x);
+// Natural logarithm (base E); `-inf` for 0, `nan` below 0.
+builtin float log(float x);
+// E to the power `x`.
+builtin float exp(float x);
+
+// ---- between ints and floats
+
+// The whole part of `x` (towards zero): `to_int(-2.7)` is `-2`. A runtime
+// error for `nan`, `inf` or a number too big for an int.
+builtin int to_int(float x);
+builtin float to_float(int x);

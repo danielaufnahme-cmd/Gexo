@@ -1,0 +1,48 @@
+// A class groups fields and the methods that work on them.
+class Point {
+    int x;
+    int y;
+
+    Point(int x, int y) {
+        this.x = x;
+        this.y = y;
+    }
+
+    int sum() {
+        return x + y;
+    }
+
+    void move(int dx) {
+        this.x += dx;
+    }
+}
+
+// A class can hold objects of its own class: a linked list.
+class Node {
+    string name;
+    Node next;
+
+    Node(string name, Node next) {
+        this.name = name;
+        this.next = next;
+    }
+}
+
+Point p = new Point(1, 2);
+println(p.sum());
+p.x = 5;
+p.move(2);
+println(p);
+
+Point[] points = [p, new Point(3, 4)];
+for (Point q : points) {
+    println(q.sum());
+}
+
+Node list = new Node("a", new Node("b", new Node("c", null)));
+Node n = list;
+while (n != null) {
+    print(n.name);
+    n = n.next;
+}
+println();

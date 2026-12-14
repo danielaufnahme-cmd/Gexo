@@ -1,0 +1,13 @@
+// The standard module `io`: reading what the user types (standard input).
+//
+//     import io;
+//     print("Your name: ");
+//     string name = io.read_line();
+//
+// Everything printed so far is shown before the program waits for input.
+
+// The next line, without its line break. At the end of the input it gives
+// "" and `at_end()` becomes true.
+builtin string read_line();
+// True once `read_line` found no more input.
+builtin bool at_end();

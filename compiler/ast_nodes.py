@@ -1,3 +1,11 @@
+def _char_source(value):
+    try:
+        from compiler.lexer import char_source
+    except ImportError:
+        from lexer import char_source
+    return char_source(value)
+
+
 class ASTNode:
     def __init__(self, line=None, column=None):
         self.line = line
@@ -54,18 +62,33 @@ class FunctionCall(ASTNode):
         return f"FunctionCall(name={self.name!r}, arguments={self.arguments!r})"
 
 
+class Conversion(ASTNode):
+    """`int(c)` or `char(n)`: a value turned into another type."""
+
+    def __init__(self, type, value, line=None, column=None):
+        super().__init__(line, column)
+        self.type = type
+        self.value = value
+
+    def __repr__(self):
+        return f"Conversion(type={self.type!r}, value={self.value!r})"
+
+
 class VariableDeclaration(ASTNode):
-    def __init__(self, type, name, value=None, is_global=False, line=None, column=None):
+    def __init__(self, type, name, value=None, is_global=False, line=None, column=None,
+                 is_const=False):
         super().__init__(line, column)
         self.type = type
         self.name = name
         self.value = value
         self.is_global = is_global
+        self.is_const = is_const
 
     def __repr__(self):
+        const = ", is_const=True" if self.is_const else ""
         return (
             f"VariableDeclaration(type={self.type!r}, name={self.name!r}, "
-            f"value={self.value!r}, is_global={self.is_global!r})"
+            f"value={self.value!r}, is_global={self.is_global!r}{const})"
         )
 
 
@@ -191,6 +214,186 @@ class Import(ASTNode):
         return f"Import(module={self.module!r})"
 
 
+class ArrayLiteral(ASTNode):
+    """`[1, 2, 3]`. The semantic check sets `resolved_type` (for `[]` it
+    comes from where the value goes, e.g. `int[] e = [];`)."""
+
+    def __init__(self, elements, line=None, column=None):
+        super().__init__(line, column)
+        self.elements = elements
+        self.resolved_type = None
+
+    def __repr__(self):
+        return f"ArrayLiteral(elements={self.elements!r})"
+
+
+class NewArray(ASTNode):
+    """`new int[n]`: an array of `size` zero values of `element_type`."""
+
+    def __init__(self, element_type, size, line=None, column=None):
+        super().__init__(line, column)
+        self.element_type = element_type
+        self.size = size
+
+    def __repr__(self):
+        return f"NewArray(element_type={self.element_type!r}, size={self.size!r})"
+
+
+class Index(ASTNode):
+    """`xs[i]`."""
+
+    def __init__(self, array, index, line=None, column=None):
+        super().__init__(line, column)
+        self.array = array
+        self.index = index
+
+    def __repr__(self):
+        return f"Index(array={self.array!r}, index={self.index!r})"
+
+
+class IndexAssignment(ASTNode):
+    """`xs[i] = v;`, `xs[i] += v;` (`target` is an `Index`)."""
+
+    def __init__(self, target, operator, value, line=None, column=None):
+        super().__init__(line, column)
+        self.target = target
+        self.operator = operator
+        self.value = value
+
+    def __repr__(self):
+        return (
+            f"IndexAssignment(target={self.target!r}, operator={self.operator!r}, "
+            f"value={self.value!r})"
+        )
+
+
+class IndexIncrement(ASTNode):
+    """`xs[i]++;` and `xs[i]--;`."""
+
+    def __init__(self, target, operator, line=None, column=None):
+        super().__init__(line, column)
+        self.target = target
+        self.operator = operator
+
+    def __repr__(self):
+        return f"IndexIncrement(target={self.target!r}, operator={self.operator!r})"
+
+
+class MethodCall(ASTNode):
+    """`xs.push(v)`, `xs.pop()` (arrays) or `p.move(1)` (an object's method)."""
+
+    def __init__(self, object, name, arguments, line=None, column=None):
+        super().__init__(line, column)
+        self.object = object
+        self.name = name
+        self.arguments = arguments
+
+    def __repr__(self):
+        return (
+            f"MethodCall(object={self.object!r}, name={self.name!r}, "
+            f"arguments={self.arguments!r})"
+        )
+
+
+class ForEach(ASTNode):
+    """`for (int x : xs) { ... }`."""
+
+    def __init__(self, type, name, iterable, body, line=None, column=None):
+        super().__init__(line, column)
+        self.type = type
+        self.name = name
+        self.iterable = iterable
+        self.body = body
+
+    def __repr__(self):
+        return (
+            f"ForEach(type={self.type!r}, name={self.name!r}, "
+            f"iterable={self.iterable!r}, body={self.body!r})"
+        )
+
+
+class ClassDef(ASTNode):
+    """`class Point { int x; Point(int x) { ... } int sum() { ... } }`.
+
+    `fields` are VariableDeclarations (their value, if any, is the field's
+    initializer); `constructor` is a FunctionDef (return type void) or
+    None; `methods` are FunctionDefs. The parser names each method
+    `Class.method` (the constructor `Class.new`); `member_name` is the
+    part after the class name."""
+
+    def __init__(self, name, fields, constructor, methods, line=None, column=None):
+        super().__init__(line, column)
+        self.name = name
+        self.fields = fields
+        self.constructor = constructor
+        self.methods = methods
+
+    def __repr__(self):
+        return (
+            f"ClassDef(name={self.name!r}, fields={self.fields!r}, "
+            f"constructor={self.constructor!r}, methods={self.methods!r})"
+        )
+
+
+class NewObject(ASTNode):
+    """`new Point(1, 2)`: a new object of `class_name`, made by its constructor."""
+
+    def __init__(self, class_name, arguments, line=None, column=None):
+        super().__init__(line, column)
+        self.class_name = class_name
+        self.arguments = arguments
+
+    def __repr__(self):
+        return f"NewObject(class_name={self.class_name!r}, arguments={self.arguments!r})"
+
+
+class FieldAccess(ASTNode):
+    """`p.x`, `this.x`, `a.next.value`."""
+
+    def __init__(self, object, name, line=None, column=None):
+        super().__init__(line, column)
+        self.object = object
+        self.name = name
+
+    def __repr__(self):
+        return f"FieldAccess(object={self.object!r}, name={self.name!r})"
+
+
+class FieldAssignment(ASTNode):
+    """`p.x = v;`, `p.x += v;` (`target` is a `FieldAccess`)."""
+
+    def __init__(self, target, operator, value, line=None, column=None):
+        super().__init__(line, column)
+        self.target = target
+        self.operator = operator
+        self.value = value
+
+    def __repr__(self):
+        return (
+            f"FieldAssignment(target={self.target!r}, operator={self.operator!r}, "
+            f"value={self.value!r})"
+        )
+
+
+class FieldIncrement(ASTNode):
+    """`p.x++;` and `p.x--;`."""
+
+    def __init__(self, target, operator, line=None, column=None):
+        super().__init__(line, column)
+        self.target = target
+        self.operator = operator
+
+    def __repr__(self):
+        return f"FieldIncrement(target={self.target!r}, operator={self.operator!r})"
+
+
+class This(ASTNode):
+    """`this`: the object a method or constructor runs for."""
+
+    def __repr__(self):
+        return "This()"
+
+
 class Program(ASTNode):
     def __init__(self, statements, line=None, column=None):
         super().__init__(line, column)
@@ -218,9 +421,26 @@ operator_symbols = {
 }
 
 
+type_keywords = {
+    "INT_TYPE": "int",
+    "FLOAT_TYPE": "float",
+    "STRING_TYPE": "string",
+    "BOOL_TYPE": "bool",
+    "CHAR_TYPE": "char",
+}
+
+
 def format_expression(node):
+    if isinstance(node, This):
+        return "this"
+
     if isinstance(node, Literal):
+        if node.type == "CHAR":
+            return _char_source(node.value)
         return node.value
+
+    if isinstance(node, Conversion):
+        return f"{type_keywords.get(node.type, node.type)}({format_expression(node.value)})"
 
     if isinstance(node, Identifier):
         return node.name
@@ -246,6 +466,26 @@ def format_expression(node):
         if isinstance(node.right, BinaryOp):
             right = f"({right})"
         return f"{left} {operator_symbols[node.operator]} {right}"
+
+    if isinstance(node, ArrayLiteral):
+        return "[" + ", ".join(str(format_expression(e)) for e in node.elements) + "]"
+
+    if isinstance(node, NewArray):
+        return f"new {node.element_type}[{format_expression(node.size)}]"
+
+    if isinstance(node, Index):
+        return f"{format_expression(node.array)}[{format_expression(node.index)}]"
+
+    if isinstance(node, MethodCall):
+        arguments_text = ", ".join(str(format_expression(a)) for a in node.arguments)
+        return f"{format_expression(node.object)}.{node.name}({arguments_text})"
+
+    if isinstance(node, FieldAccess):
+        return f"{format_expression(node.object)}.{node.name}"
+
+    if isinstance(node, NewObject):
+        arguments_text = ", ".join(str(format_expression(a)) for a in node.arguments)
+        return f"new {node.class_name}({arguments_text})"
 
     raise ValueError(f"Unknown expression node: {node!r}")
 

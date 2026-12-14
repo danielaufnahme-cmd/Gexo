@@ -1,4 +1,4 @@
-"""Turns the checked AST into GVM bytecode (format version 5).
+"""Turns the checked AST into GVM bytecode (format version 7).
 
 The GVM is a register machine. Every function has a fixed number of numbered
 registers: first its parameters and local variables, then temporaries for the
@@ -21,8 +21,15 @@ the GVM uses to say where a runtime error happened.
 
 try:
     from compiler.ast_nodes import FunctionDef, Program
+    from compiler import codegen_arrays, codegen_objects
+    from compiler.array_types import base_type, is_array
+    from compiler import codegen_py
 except ImportError:
     from ast_nodes import FunctionDef, Program
+    import codegen_arrays
+    import codegen_objects
+    from array_types import base_type, is_array
+    import codegen_py
 
 
 DEFAULT_VALUES = {
@@ -30,12 +37,14 @@ DEFAULT_VALUES = {
     "FLOAT_TYPE": 0.0,
     "STRING_TYPE": "",
     "BOOL_TYPE": False,
+    "CHAR_TYPE": 0,  # a char is its code point; 0 is '\\0'
 }
 
 LITERAL_TYPES = {
     "INTEGER": "INT_TYPE",
     "FLOAT": "FLOAT_TYPE",
     "STRING": "STRING_TYPE",
+    "CHAR": "CHAR_TYPE",
     "TRUE": "BOOL_TYPE",
     "FALSE": "BOOL_TYPE",
 }
@@ -89,10 +98,11 @@ Every program starts with hello.
 
 class _Instr(tuple):
     """An instruction (op, arg) that remembers its source site:
-    (function, line, column, length, zero, inlined) where `zero` is
-    (line, column, length, text) of a divisor or None, and `inlined` lists
-    (function, line, column, length) of the calls it was inlined through,
-    innermost first. Compares equal to the plain tuple."""
+    (function, line, column, length, zero, inlined, file) where `zero` is
+    (line, column, length, text) of a divisor or None, `inlined` lists
+    (function, line, column, length, file) of the calls it was inlined
+    through, innermost first, and `file` is the imported module's file the
+    code comes from (None: the main file). Compares equal to the plain tuple."""
 
     site = None
 
@@ -131,13 +141,16 @@ def _place(span):
 
 def _line_entry(pc, site):
     """One entry of a function's line table (see docs/language/bytecode.md)."""
-    _, line, column, length, zero, inlined = site
+    _, line, column, length, zero, inlined, file = site
     entry = [pc, line, column, length]
     extra = {}
     if zero is not None:
         extra["zero"] = list(zero)
     if inlined:
-        extra["inlined"] = [list(i) for i in inlined]
+        # A call in an imported module's file names it as a fifth item.
+        extra["inlined"] = [list(i[:4]) + ([i[4]] if i[4] else []) for i in inlined]
+    if file:
+        extra["file"] = file
     if extra:
         entry.append(extra)
     return entry
@@ -156,7 +169,16 @@ def _kind(node):
     return node.kind if isinstance(node, _Node) else type(node).__name__
 
 
-class CodeGenerator:
+codegen_arrays.DEFAULTS = DEFAULT_VALUES
+codegen_arrays.COMPOUND = COMPOUND_OPS
+codegen_arrays.Node = _Node
+codegen_objects.COMPOUND = COMPOUND_OPS
+codegen_objects.Node = _Node
+
+ARRAY_EXPRESSIONS = ("ArrayLiteral", "NewArray", "Index", "MethodCall", "_Reg")
+
+
+class CodeGenerator(codegen_arrays.ArrayCodegen, codegen_objects.ObjectCodegen, codegen_py.PyCodegen):
     def __init__(self, optimize=True):
         # optimize=False gives the plain translation, without the passes in
         # optimize_program() (used by tests that check the translation).
@@ -167,6 +189,22 @@ class CodeGenerator:
         self.global_registers = {}
         self.current_function = None
         self.zen_printed = False
+        # Global constants whose value is known: name -> value. Reading one
+        # uses the value directly.
+        self.global_consts = {}
+        # The imported module's file being translated (None: the main file).
+        self.current_file = None
+        # Functions the GVM provides (`builtin` in the standard library):
+        # called with BUILTIN instead of CALL.
+        self.builtins = set()
+        # C functions (`extern`, compiler/c_imports.py): name -> their
+        # "c_functions" entry; called with C_CALL.
+        self.c_functions = {}
+        # Classes by full name (see codegen_objects.py), and the class whose
+        # method is being generated (None: none).
+        self.classes = {}
+        self.current_class = None
+        self.in_constructor = False
 
     def generate(self, program):
         if not isinstance(program, Program):
@@ -174,31 +212,57 @@ class CodeGenerator:
             if type(program).__name__ != "Program" or not hasattr(program, "statements"):
                 raise TypeError("generate() expects a Program AST node")
 
+        main_module = getattr(program, "main_module", None)
+        self.collect_classes(program.statements)
         for stmt in program.statements:
             if type(stmt).__name__ == "FunctionDef":
                 self.function_types[stmt.name] = (
                     [p["type"] for p in stmt.parameters],
                     stmt.return_type,
                 )
+                if getattr(stmt, "builtin", False):
+                    self.builtins.add(stmt.name)
+                if getattr(stmt, "extern", None) is not None:
+                    self.c_functions[stmt.name] = stmt.extern
 
         # Every global exists from the start with its default value, even one
         # declared inside a function that has not run yet. In <main> the
         # globals are registers 0, 1, 2, ...
-        self.global_types = self.collect_globals(program.statements, True)
+        const_nodes = {}
+        self.global_types = self.collect_globals(program.statements, True, None, const_nodes)
         self.global_registers = {name: i for i, name in enumerate(self.global_types)}
 
-        top_level = [s for s in program.statements if type(s).__name__ != "FunctionDef"]
+        top_level = [s for s in program.statements if type(s).__name__ not in ("FunctionDef", "ClassDef")]
         self.begin_function("<main>", [], list(self.global_types), top_level)
+        self.global_consts = {}
+        for name, node in const_nodes.items():
+            value = self.constant(node.value)
+            if value is not None and not (type(value[0]) is int and not INT_MIN <= value[0] <= INT_MAX):
+                self.global_consts[name] = value[0]
+        # A constant holds its value from the start, even before its
+        # declaration runs (a function called earlier sees it too).
         for name, var_type in self.global_types.items():
-            self.emit_constant(self.global_registers[name], DEFAULT_VALUES[var_type])
+            if name in self.global_consts:
+                self.emit_constant(self.global_registers[name], self.global_consts[name])
+            else:
+                self.emit_default(self.global_registers[name], var_type)
 
         for stmt in program.statements:
+            origin = getattr(stmt, "origin", None)
+            self.current_file = origin.display if origin is not None and origin is not main_module else None
+            if getattr(stmt, "builtin", False) or getattr(stmt, "extern", None) is not None:
+                continue
             if isinstance(stmt, FunctionDef) or type(stmt).__name__ == "FunctionDef":
                 saved = self.save_function()
                 self.generate_function(stmt)
                 self.restore_function(saved)
+            elif type(stmt).__name__ == "ClassDef":
+                saved = self.save_function()
+                self.generate_class(stmt)
+                self.restore_function(saved)
             else:
                 self.generate_statement(stmt)
+        self.current_file = None
         self.emit("HALT")
         main = self.end_function([])
         main["globals"] = len(self.global_types)
@@ -206,10 +270,16 @@ class CodeGenerator:
         self.current_function = None
         if self.optimize:
             optimize_program(self.functions, len(self.global_types), self.global_registers)
+            _drop_unused_module_functions(self.functions, program, main_module)
         for fn in self.functions.values():
             fn["lines"] = [_line_entry(pc, _site_of(instr)) for pc, instr in enumerate(fn["code"])
                            if _site_of(instr) is not None]
-        return self.functions
+        result = codegen_objects.Bytecode(self.functions)
+        result.classes = self.class_table() or None
+        result.python = self.python_section(program, main_module)
+        called = {arg[0] for fn in self.functions.values() for op, arg in fn["code"] if op == "C_CALL"}
+        result.c_functions = {name: self.c_functions[name] for name in sorted(called)} or None
+        return result
 
     # ---- helpers ----
 
@@ -227,7 +297,7 @@ class CodeGenerator:
         if zero is not None and _span(zero) is not None:
             text = zero.name if _kind(zero) == "Identifier" else ""
             divisor = _place(_span(zero)) + (text,)
-        return (self.current_function,) + _place(span) + (divisor, ())
+        return (self.current_function,) + _place(span) + (divisor, (), self.current_file)
 
     def label(self):
         return len(self.code)
@@ -243,11 +313,13 @@ class CodeGenerator:
 
     def save_function(self):
         return (self.current_function, self.code, self.scopes, self.registers,
-                self.names, self.temp_top, self.max_registers)
+                self.names, self.temp_top, self.max_registers, self.loops,
+                self.current_class, self.in_constructor)
 
     def restore_function(self, saved):
         (self.current_function, self.code, self.scopes, self.registers,
-         self.names, self.temp_top, self.max_registers) = saved
+         self.names, self.temp_top, self.max_registers, self.loops,
+         self.current_class, self.in_constructor) = saved
 
     def begin_function(self, name, params, fixed_names, body):
         """Gives every named variable of a function its own register.
@@ -299,12 +371,18 @@ class CodeGenerator:
                     self.collect_locals(stmt.else_body, True, found)
             elif kind == "While":
                 self.collect_locals(stmt.body, True, found)
+            elif kind == "ForEach":
+                if stmt.name not in found:
+                    found.append(stmt.name)
+                self.collect_locals(stmt.body, True, found)
             elif kind == "For":
                 self.collect_locals([stmt.init], True, found)
                 self.collect_locals(stmt.body, True, found)
         return found
 
-    def collect_globals(self, statements, top_level, found=None):
+    def collect_globals(self, statements, top_level, found=None, consts=None):
+        """Names and types of the global variables. `consts` (if given)
+        gets the declaration of each global constant."""
         if found is None:
             found = {}
         for stmt in statements:
@@ -312,17 +390,22 @@ class CodeGenerator:
             if kind == "VariableDeclaration":
                 if (stmt.is_global or top_level) and stmt.name not in found:
                     found[stmt.name] = stmt.type
+                    if consts is not None and getattr(stmt, "is_const", False):
+                        consts[stmt.name] = stmt
             elif kind == "FunctionDef":
-                self.collect_globals(stmt.body, False, found)
+                self.collect_globals(stmt.body, False, found, consts)
+            elif kind == "ClassDef":
+                for member in ([stmt.constructor] if stmt.constructor else []) + stmt.methods:
+                    self.collect_globals(member.body, False, found, consts)
             elif kind == "If":
-                self.collect_globals(stmt.body, False, found)
+                self.collect_globals(stmt.body, False, found, consts)
                 if stmt.else_body is not None:
-                    self.collect_globals(stmt.else_body, False, found)
-            elif kind == "While":
-                self.collect_globals(stmt.body, False, found)
+                    self.collect_globals(stmt.else_body, False, found, consts)
+            elif kind in ("While", "ForEach"):
+                self.collect_globals(stmt.body, False, found, consts)
             elif kind == "For":
-                self.collect_globals([stmt.init], False, found)
-                self.collect_globals(stmt.body, False, found)
+                self.collect_globals([stmt.init], False, found, consts)
+                self.collect_globals(stmt.body, False, found, consts)
         return found
 
     def temp(self):
@@ -360,6 +443,15 @@ class CodeGenerator:
 
     def type_of(self, node):
         kind = _kind(node)
+        py_type = self.py_type_of(node)
+        if py_type is not None:
+            return py_type
+        object_type = self.object_type_of(node, kind)
+        if object_type is not None:
+            return object_type
+        array_type = self.array_type_of(node)
+        if array_type is not None:
+            return array_type
         if kind == "Literal":
             return LITERAL_TYPES[node.type]
         if kind == "Identifier":
@@ -368,12 +460,14 @@ class CodeGenerator:
             if node.name not in self.function_types:
                 raise ValueError(f"Unknown function: {node.name}")
             return self.function_types[node.name][1]
+        if kind == "Conversion":
+            return node.type
         if kind == "UnaryOp":
             return "BOOL_TYPE" if node.operator == "NOT" else self.type_of(node.operand)
         if kind in ("BinaryOp", "_Binary"):
             if node.operator in ARITH_OPS:
                 left, right = self.type_of(node.left), self.type_of(node.right)
-                if left == "STRING_TYPE":
+                if "STRING_TYPE" in (left, right):
                     return "STRING_TYPE"
                 if "FLOAT_TYPE" in (left, right):
                     return "FLOAT_TYPE"
@@ -383,13 +477,17 @@ class CodeGenerator:
 
     def has_call(self, node):
         kind = _kind(node)
-        if kind == "FunctionCall":
+        if kind == "FunctionCall" or self.is_py_expression(node):
             return True
+        if self.is_object_expression(node, kind):
+            return self.object_has_call(node, kind)
         if kind == "UnaryOp":
             return self.has_call(node.operand)
+        if kind == "Conversion":
+            return self.has_call(node.value)
         if kind in ("BinaryOp", "_Binary"):
             return self.has_call(node.left) or self.has_call(node.right)
-        return False
+        return self.array_has_call(node, kind)
 
     # ---- constants ----
 
@@ -400,6 +498,8 @@ class CodeGenerator:
             return float(node.value)
         if node.type == "STRING":
             return node.value
+        if node.type == "CHAR":
+            return ord(node.value)  # a char is its code point
         if node.type == "TRUE":
             return True
         if node.type == "FALSE":
@@ -407,10 +507,16 @@ class CodeGenerator:
         raise ValueError(f"Unknown literal type: {node.type}")
 
     def constant(self, node):
-        """The value of a literal or a negated number literal, else None."""
+        """The value of a literal, a negated number literal or a global
+        constant with a known value, else None."""
         kind = _kind(node)
         if kind == "Literal":
+            if node.type == "NULL":
+                return None
             return (self.literal_value(node),)
+        if kind == "Identifier" and node.name in self.global_consts and getattr(node, "field_of", None) is None:
+            if not any(node.name in scope for scope in self.scopes):
+                return (self.global_consts[node.name],)
         if kind == "UnaryOp" and node.operator == "MINUS" and _kind(node.operand) == "Literal":
             value = self.literal_value(node.operand)
             if not isinstance(value, bool) and isinstance(value, (int, float)):
@@ -470,7 +576,13 @@ class CodeGenerator:
         """
         kind = _kind(node)
 
-        if kind == "Identifier":
+        if self.is_py_expression(node):
+            return self.py_expression(node, dst)
+
+        if self.is_object_expression(node, kind):
+            return self.object_expression(node, kind, dst)
+
+        if kind == "Identifier" and self.constant(node) is None:
             where, place, _ = self.lookup(node.name)
             if where == "reg":
                 if dst is None or dst == place:
@@ -512,10 +624,56 @@ class CodeGenerator:
                 return self.comparison_value(node, dst)
             raise ValueError(f"Unknown binary operator: {node.operator}")
 
+        if kind in ARRAY_EXPRESSIONS or (kind == "FunctionCall" and self.is_len(node)):
+            return self.array_expression(node, kind, dst)
+
         if kind == "FunctionCall":
             return self.call(node, dst, keep_result=True)
 
+        if kind == "Conversion":
+            return self.conversion(node, dst)
+
         raise ValueError(f"Unknown expression node: {node!r}")
+
+    def conversion(self, node, dst):
+        """`int(c)` and `char(n)`. A char is its code point in a register,
+        so `int(c)` costs nothing; `char(n)` checks that `n` is a valid
+        code point."""
+        source = self.type_of(node.value)
+        if node.type == source or (node.type, source) == ("INT_TYPE", "CHAR_TYPE"):
+            return self.expression(node.value, dst)
+        if (node.type, source) == ("CHAR_TYPE", "INT_TYPE"):
+            mark = self.temp_top
+            register = self.expression(node.value)
+            self.temp_top = mark
+            dst = self.temp() if dst is None else dst
+            self.emit("INT_TO_CHAR", [dst, register], self.site(node))
+            return dst
+        raise ValueError(f"Unknown conversion: {source} to {node.type}")
+
+    def string_constant(self, node):
+        """The text of a string or char constant, else None."""
+        value = self.constant(node)
+        if value is None:
+            return None
+        if self.type_of(node) == "CHAR_TYPE":
+            return chr(value[0])
+        return value[0] if isinstance(value[0], str) else None
+
+    def string_operand(self, node):
+        """Evaluates a string or a char into a register holding a string."""
+        if self.type_of(node) != "CHAR_TYPE":
+            return self.expression(node)
+        text = self.string_constant(node)
+        register = self.temp()
+        if text is not None:
+            self.emit("LOAD_CONST", [register, text])
+            return register
+        mark = self.temp_top
+        char = self.expression(node)
+        self.temp_top = mark
+        self.emit("CHAR_TO_STRING", [register, char])
+        return register
 
     def operands(self, left, right, as_float):
         """Evaluates both sides into registers, left first."""
@@ -551,15 +709,23 @@ class CodeGenerator:
         mark = self.temp_top
         site = self.site(node, node.right if op in ("DIV", "MOD") else None)
 
-        if left_type == "STRING_TYPE":
-            k = self.constant(node.right)
+        if "STRING_TYPE" in (left_type, right_type):
+            # `+` joins strings; a char on either side becomes a string first.
+            k = self.string_constant(node.right)
             if k is not None:
-                a = self.expression(node.left)
+                a = self.string_operand(node.left)
                 self.temp_top = mark
                 dst = self.temp() if dst is None else dst
-                self.emit("CONCAT_K", [dst, a, k[0]])
+                self.emit("CONCAT_K", [dst, a, k])
                 return dst
-            a, b = self.operands(node.left, node.right, False)
+            a = self.string_operand(node.left)
+            if (self.current_function == "<main>" and a < len(self.global_types)
+                    and self.has_call(node.right)):
+                # As in operands(): read a global before a call can change it.
+                copy = self.temp()
+                self.emit("MOVE", [copy, a])
+                a = copy
+            b = self.string_operand(node.right)
             self.temp_top = mark
             dst = self.temp() if dst is None else dst
             self.emit("CONCAT", [dst, a, b])
@@ -609,8 +775,8 @@ class CodeGenerator:
 
     def comparison_kind(self, node):
         left_type, right_type = self.type_of(node.left), self.type_of(node.right)
-        if left_type == "INT_TYPE" and right_type == "INT_TYPE":
-            return "INT"
+        if left_type == right_type and left_type in ("INT_TYPE", "CHAR_TYPE"):
+            return "INT"  # chars compare by code point
         if left_type in ("INT_TYPE", "FLOAT_TYPE") and right_type in ("INT_TYPE", "FLOAT_TYPE"):
             return "FLOAT"
         return None  # strings and bools: only == and !=
@@ -715,7 +881,10 @@ class CodeGenerator:
         else:
             self.temp_top = mark
             result = self.temp()
-        self.emit("CALL", [node.name, first, len(node.arguments), result], self.site(node))
+        op = "BUILTIN" if node.name in self.builtins else "CALL"
+        if node.name in self.c_functions:
+            op = "C_CALL"
+        self.emit(op, [node.name, first, len(node.arguments), result], self.site(node))
         if dst is None and keep_result:
             self.temp_top = mark + 1
         else:
@@ -735,12 +904,28 @@ class CodeGenerator:
             "If": self.generate_if,
             "While": self.generate_while,
             "For": self.generate_for,
-            "Break": self.generate_break,
-            "Continue": self.generate_continue,
             "FunctionCall": self.generate_call_statement,
             "Return": self.generate_return,
             "Import": self.generate_import,
+            "Break": self.generate_break,
+            "Continue": self.generate_continue,
+            "IndexAssignment": self.generate_index_assignment,
+            "IndexIncrement": self.generate_index_increment,
+            "MethodCall": self.generate_method_call,
+            "ForEach": self.generate_for_each,
+            "FieldAssignment": self.generate_field_assignment,
+            "FieldIncrement": self.generate_field_increment,
+            "NewObject": self.generate_new_object_statement,
         }.get(n)
+        if n in ("Assignment", "Increment") and getattr(node, "field_of", None) is not None:
+            handler = self.generate_this_field_update
+        if getattr(node, "py", None) is not None:
+            handler = self.generate_py_for_each if n == "ForEach" else self.generate_py_statement
+        if n == "ClassDef":
+            saved = self.save_function()
+            self.generate_class(node)
+            self.restore_function(saved)
+            return
         if n == "FunctionDef":
             saved = self.save_function()
             self.generate_function(node)
@@ -772,10 +957,10 @@ class CodeGenerator:
             return
         where = self.store(node.name, node.type, node.is_global)
         if where[0] == "reg":
-            self.emit_constant(where[1], DEFAULT_VALUES[node.type])
+            self.emit_default(where[1], node.type)
         else:
             register = self.temp()
-            self.emit_constant(register, DEFAULT_VALUES[node.type])
+            self.emit_default(register, node.type)
             self.emit("SET_GLOBAL", [where[1], register])
 
     def generate_assignment(self, node):
@@ -805,7 +990,14 @@ class CodeGenerator:
             # println() with no argument
             self.emit("PRINTLN_EMPTY")
             return
-        register = self.expression(node.value)
+        value_type = self.type_of(node.value)
+        if is_array(value_type) and base_type(value_type) == "CHAR_TYPE":
+            self.print_char_array(node.value, node.newline)
+            return
+        if value_type == "CHAR_TYPE":
+            register = self.string_operand(node.value)
+        else:
+            register = self.expression(node.value)
         self.emit("PRINTLN" if node.newline else "PRINT", register)
 
     def block(self, statements):
@@ -920,6 +1112,12 @@ class CodeGenerator:
         self.scopes.pop()
 
     def generate_call_statement(self, node):
+        if getattr(node, "method_of", None) is not None:
+            self.expression(node)  # `move(1)` inside a method
+            return
+        if self.is_len(node):
+            self.expression(node)  # len(xs); on its own: its value is unused
+            return
         returns_value = self.function_types.get(node.name, (None, None))[1] != "VOID_TYPE"
         self.call(node, None, keep_result=returns_value)
 
@@ -934,7 +1132,8 @@ class CodeGenerator:
 
     def generate_return(self, node):
         if node.value is None:
-            self.emit("RETURN", None)
+            # A constructor hands back the new object (`this`, register 0).
+            self.emit("RETURN", 0 if self.in_constructor else None)
             return
         self.emit("RETURN", self.expression(node.value))
 
@@ -970,7 +1169,7 @@ for _op in ("ADD_INT", "SUB_INT", "MUL_INT", "DIV_INT", "MOD_INT", "ADD_FLOAT", 
 for _op in ("ADD_INT_K", "SUB_INT_K", "MUL_INT_K", "DIV_INT_K", "MOD_INT_K", "ADD_FLOAT_K",
             "SUB_FLOAT_K", "MUL_FLOAT_K", "DIV_FLOAT_K", "RSUB_FLOAT_K", "RDIV_FLOAT_K", "CONCAT_K"):
     SHAPE[_op] = "drk"  # [d, a, k]
-for _op in ("MOVE", "NEG_INT", "NEG_FLOAT", "NOT", "INT_TO_FLOAT"):
+for _op in ("MOVE", "NEG_INT", "NEG_FLOAT", "NOT", "INT_TO_FLOAT", "INT_TO_CHAR", "CHAR_TO_STRING"):
     SHAPE[_op] = "dr"  # [d, s]
 for _op in ("JUMP_IF_LT_INT", "JUMP_IF_LE_INT", "JUMP_IF_EQ_INT", "JUMP_IF_NE_INT"):
     SHAPE[_op] = "rrt"  # [a, b, t]
@@ -985,15 +1184,43 @@ for _op in ("INC_JUMP_IF_LT_INT", "INC_JUMP_IF_LE_INT", "DEC_JUMP_IF_GT_INT", "D
 SHAPE.update({
     "LOAD_CONST": "dk", "GET_GLOBAL": "dg", "SET_GLOBAL": "gr", "JUMP": "t",
     "JUMP_IF_TRUE": "rt", "JUMP_IF_FALSE": "rt", "CALL": "call", "RETURN": "ret",
+    "BUILTIN": "builtin",
+    "C_CALL": "builtin",  # [name, first, argc, d], like BUILTIN
     "PRINT": "print", "PRINTLN": "print", "PRINTLN_EMPTY": "none", "HALT": "end", "ERROR": "end",
 })
+# Arrays (a register holds a reference: copying it shares the array, and
+# ARR_SET/ARR_PUSH/ARR_POP change the array, never a register's value).
+for _kind_name in ("INT", "FLOAT", "BOOL", "STR", "ARR"):
+    SHAPE["ARR_GET_" + _kind_name] = "arr_drr"  # [d, a, i]
+    SHAPE["ARR_POP_" + _kind_name] = "arr_dr"  # [d, a]
+# Objects: like arrays, a register holds a reference.
+for _kind_name in ("INT", "FLOAT", "BOOL", "STR", "REF"):
+    SHAPE["OBJ_GET_" + _kind_name] = "arr_objget"  # [d, o, "Class", field]
+SHAPE.update({
+    "OBJ_NEW": "arr_objnew",  # [d, "Class"]
+    "OBJ_NULL": "arr_objnull",  # [d]
+    "OBJ_SET": "arr_objset",  # [o, "Class", field, s]
+    "OBJ_CHECK": "arr_objcheck",  # [o, "Class"]
+})
+SHAPE.update({
+    "ARR_NEW": "arr_new",  # [d, "type", n]
+    "ARR_LIT": "arr_lit",  # [d, "type", first, count]
+    "ARR_LEN": "arr_dr",  # [d, a]
+    "ARR_SET": "arr_rrr",  # [a, i, s]
+    "ARR_PUSH": "arr_rr",  # [a, s]
+})
+# Python (compiler/codegen_py.py): [d, ...], d may be null. They never
+# change a Gexo register other than d, but can always fail.
+for _op in ("PY_IMPORT", "PY_GETATTR", "PY_CALL", "PY_CALL_METHOD", "PY_GETITEM", "PY_FROM",
+            "PY_TO", "PY_LIST", "PY_LEN", "PY_EQ"):
+    SHAPE[_op] = "py"
 
 # Instructions that can never fail, so they can go if their result is unused.
 NEVER_FAIL = {
-    "MOVE", "LOAD_CONST", "NOT", "NEG_FLOAT", "INT_TO_FLOAT", "ADD_FLOAT", "SUB_FLOAT",
+    "MOVE", "LOAD_CONST", "NOT", "NEG_FLOAT", "INT_TO_FLOAT", "CHAR_TO_STRING", "ADD_FLOAT", "SUB_FLOAT",
     "MUL_FLOAT", "ADD_FLOAT_K", "SUB_FLOAT_K", "MUL_FLOAT_K", "RSUB_FLOAT_K", "CONCAT",
     "CONCAT_K", "LT_INT", "LE_INT", "EQ_INT", "NE_INT", "LT_FLOAT", "LE_FLOAT", "EQ_FLOAT",
-    "NE_FLOAT", "EQ", "NE",
+    "NE_FLOAT", "EQ", "NE", "ARR_LIT", "ARR_LEN", "OBJ_NEW", "OBJ_NULL",
 }
 
 # Exact opposites of the int compare-and-jump instructions.
@@ -1030,10 +1257,23 @@ def _with_target(instr, target):
     return _keep(instr, (op, list(arg[:-1]) + [target]))
 
 
+# Builtins (see std/*.gx and gvm/src/builtins.rs) that only compute a value
+# and can never fail, so an unused call can go. Everything else (files,
+# input, parsing, ...) always stays where it is.
+PURE_BUILTINS = {
+    "math.fpow", "math.sqrt", "math.floor", "math.ceil", "math.round", "math.sin", "math.cos",
+    "math.tan", "math.log", "math.exp", "math.to_float", "strings.len", "strings.upper",
+    "strings.lower", "strings.trim", "strings.index_of", "strings.starts_with",
+    "strings.ends_with", "strings.from_int", "strings.from_float",
+}
+
+
 def _never_fails(instr):
     op, arg = instr
     if op in NEVER_FAIL:
         return True
+    if op == "BUILTIN":
+        return arg[0] in PURE_BUILTINS
     if op == "DIV_FLOAT_K":
         return arg[2] != 0.0
     if op == "MOD_INT_K":
@@ -1058,6 +1298,8 @@ class _Function:
             return [arg[1], arg[2]]
         if shape in ("drk", "dr"):
             return [arg[1]]
+        if shape.startswith("arr_"):
+            return _array_reads(op, arg)
         if shape in ("rrt", "loopr"):
             return [arg[0], arg[1]]
         if shape in ("rkt", "loopk", "rt"):
@@ -1066,6 +1308,10 @@ class _Function:
             return [arg[1]]
         if shape in ("ret", "print"):
             return [] if arg is None else [arg]
+        if shape == "builtin":
+            return list(range(arg[1], arg[1] + arg[2]))
+        if shape == "py":
+            return codegen_py.py_reads(op, arg)
         if shape == "call":
             args = list(range(arg[1], arg[1] + arg[2]))
             if self.is_main:
@@ -1078,12 +1324,14 @@ class _Function:
         """Registers the instruction surely sets."""
         op, arg = instr
         shape = SHAPE[op]
-        if shape in ("drr", "drk", "dr", "dk", "dg"):
+        if shape in ("drr", "drk", "dr", "dk", "dg") + ARRAY_RESULT:
             return [arg[0]]
         if shape in ("loopk", "loopr"):
             return [arg[0]]
-        if shape == "call" and arg[3] is not None:
+        if shape in ("call", "builtin") and arg[3] is not None:
             return [arg[3]]
+        if shape == "py" and arg[0] is not None:
+            return [arg[0]]
         return []
 
     def successors(self, i):
@@ -1209,11 +1457,14 @@ class _Function:
                 prev_op, prev_arg = self.code[i - 1]
                 shape = SHAPE[prev_op]
                 prev = self.code[i - 1]
-                if shape in ("drr", "drk", "dr", "dk", "dg") and prev_arg[0] == arg[1]:
+                if shape in ("drr", "drk", "dr", "dk", "dg") + ARRAY_RESULT and prev_arg[0] == arg[1]:
                     self.code[i - 1] = _keep(prev, (prev_op, [arg[0]] + list(prev_arg[1:])))
                     keep[i] = False
-                elif shape == "call" and prev_arg[3] == arg[1]:
+                elif shape in ("call", "builtin") and prev_arg[3] == arg[1]:
                     self.code[i - 1] = _keep(prev, (prev_op, list(prev_arg[:3]) + [arg[0]]))
+                    keep[i] = False
+                elif shape == "py" and prev_arg[0] == arg[1] and arg[1] not in codegen_py.py_reads(prev_op, prev_arg):
+                    self.code[i - 1] = _keep(prev, (prev_op, [arg[0]] + list(prev_arg[1:])))
                     keep[i] = False
             if not keep[i]:
                 changed = True
@@ -1452,7 +1703,18 @@ def _fold(op, arg, state):
         if op == "INT_TO_FLOAT":
             x = _const_of(state, arg[1], "int")
             return None if x is None else ("const", "float", float(x))
+        if op in ("INT_TO_CHAR", "CHAR_TO_STRING"):
+            # An invalid code is left for the GVM, which stops with the error.
+            x = _const_of(state, arg[1], "int")
+            if x is None or not _is_char(x):
+                return None
+            return ("const", "int", x) if op == "INT_TO_CHAR" else ("const", "str", chr(x))
     return None
+
+
+def _is_char(code):
+    """True if `code` is a Unicode scalar value (what a char can hold)."""
+    return 0 <= code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF
 
 
 def _rewrite(instr, state):
@@ -1487,6 +1749,8 @@ def _rewrite(instr, state):
         arg = source(arg)
     elif shape == "gr":
         arg = [arg[0], source(arg[1])]
+    elif shape.startswith("arr_"):
+        arg = _array_map(op, arg, source)
 
     if shape in ("drr", "drk", "dr") and op != "MOVE":
         value = _fold(op, arg, state)
@@ -1575,7 +1839,68 @@ def _map_registers_plain(instr, f):
         return (op, [f(arg[0])] + list(arg[1:]))
     if shape in ("ret", "print"):
         return (op, None if arg is None else f(arg))
+    if shape == "builtin":
+        # The arguments are consecutive registers, so they stay consecutive.
+        return (op, [arg[0], f(arg[1]), arg[2], None if arg[3] is None else f(arg[3])])
+    if shape.startswith("arr_"):
+        return (op, _array_map(op, arg, f, also_result=True))
+    if shape == "py":
+        return (op, codegen_py.py_map(op, arg, f))
     return instr
+
+
+# Array shapes whose first register is the result.
+ARRAY_RESULT = ("arr_drr", "arr_dr", "arr_new", "arr_lit", "arr_objget", "arr_objnew", "arr_objnull")
+
+
+def _array_reads(op, arg):
+    shape = SHAPE[op]
+    if shape == "arr_drr":
+        return [arg[1], arg[2]]
+    if shape == "arr_dr":
+        return [arg[1]]
+    if shape == "arr_new":
+        return [arg[2]]
+    if shape == "arr_lit":
+        return list(range(arg[2], arg[2] + arg[3]))
+    if shape in ("arr_objnew", "arr_objnull"):
+        return []
+    if shape == "arr_objget":
+        return [arg[1]]
+    if shape == "arr_objset":
+        return [arg[0], arg[3]]
+    if shape == "arr_objcheck":
+        return [arg[0]]
+    return list(arg)  # arr_rrr, arr_rr
+
+
+def _array_map(op, arg, f, also_result=False):
+    """The argument of an array instruction with f applied to the registers
+    it reads (and, with also_result, the one it writes). ARR_LIT's
+    elements are positional, so they move only with also_result."""
+    shape = SHAPE[op]
+    d = f(arg[0]) if also_result else arg[0]
+    if shape == "arr_drr":
+        return [d, f(arg[1]), f(arg[2])]
+    if shape == "arr_dr":
+        return [d, f(arg[1])]
+    if shape == "arr_new":
+        return [d, arg[1], f(arg[2])]
+    if shape == "arr_lit":
+        if not also_result:
+            return list(arg)
+        return [d, arg[1], f(arg[2]) if arg[3] else d, arg[3]]
+    if shape == "arr_objnew":
+        return [d, arg[1]]
+    if shape == "arr_objnull":
+        return [d]
+    if shape == "arr_objget":
+        return [d, f(arg[1]), arg[2], arg[3]]
+    if shape == "arr_objset":
+        return [f(arg[0]), arg[1], arg[2], f(arg[3])]
+    if shape == "arr_objcheck":
+        return [f(arg[0]), arg[1]]
+    return [f(r) for r in arg]  # arr_rrr, arr_rr
 
 
 def _call_depths(functions):
@@ -1660,8 +1985,8 @@ def _inline_call(caller, i, callee, is_main, global_registers):
         site = _site_of(instr)
         if site is not None and call_site is not None:
             # An error here happened inside the call: remember it.
-            call = (call_site[0],) + call_site[1:4]
-            instr = _at(tuple(instr), site[:5] + (site[5] + (call,) + call_site[5],))
+            call = (call_site[0],) + call_site[1:4] + (call_site[6],)
+            instr = _at(tuple(instr), site[:5] + (site[5] + (call,) + call_site[5],) + site[6:])
         body.append(instr)
     grow = len(body) - 1
     code = []
@@ -1705,6 +2030,30 @@ def inline_calls(functions, global_registers):
             break
 
 
+def _drop_unused_module_functions(functions, program, main_module):
+    """Leaves out the functions of imported modules that nothing calls any
+    more (after inlining), so importing `math` does not put all of it into
+    the bytecode. The main file's functions always stay."""
+    module_functions = {
+        stmt.name for stmt in program.statements
+        if type(stmt).__name__ == "FunctionDef"
+        and getattr(stmt, "origin", main_module) is not main_module
+    }
+    if not module_functions:
+        return
+    used = set()
+    work = ["<main>"] + [name for name in functions if name not in module_functions]
+    while work:
+        name = work.pop()
+        if name in used or name not in functions:
+            continue
+        used.add(name)
+        work.extend(arg[0] for op, arg in functions[name]["code"] if op == "CALL")
+    for name in list(functions):
+        if name in module_functions and name not in used:
+            del functions[name]
+
+
 def optimize_program(functions, globals_count, global_registers):
     """Optimizes every function (see the notes above). Changes `functions`."""
     known = all(op in SHAPE for fn in functions.values() for op, _ in fn["code"])
@@ -1732,6 +2081,10 @@ def _format_instruction(instr):
 
 def disassemble(program):
     lines = []
+    for name, info in (getattr(program, "classes", None) or {}).items():
+        fields = ", ".join(f"{t} {n}" for n, t in info["fields"])
+        lines.append(f"class {name} {{ {fields} }}")
+        lines.append("")
     for name, fn in program.items():
         params = ", ".join(fn.get("params", []))
         lines.append(f"{name}({params}):")
@@ -1767,3 +2120,6 @@ if __name__ == "__main__":
     gen = CodeGenerator()
     bytecode = gen.generate(program)
     print(disassemble(bytecode))
+
+
+codegen_objects._jump_target = _jump_target

@@ -1,0 +1,15 @@
+// The standard module `files`: `import files;`, then `files.read("data.txt")`.
+//
+// Paths are relative to the folder the program runs in. Text is UTF-8.
+// Every failure (a missing file, no permission, ...) is a runtime error
+// that names the file. In the playground there are no files: every
+// function stops with "files are not available in the playground".
+
+// The whole file as a string.
+builtin string read(string path);
+// Makes the file contain `text` (creates it, or replaces what was in it).
+builtin void write(string path, string text);
+// Adds `text` at the end of the file (creates it if needed).
+builtin void append(string path, string text);
+// True if there is a file or folder at `path`.
+builtin bool exists(string path);

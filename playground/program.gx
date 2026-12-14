@@ -1,0 +1,2 @@
+extern "m" double cbrt(double x);
+println(cbrt(8.0));

@@ -1,10 +1,24 @@
 try:
     from compiler.ast_nodes import (
+        ASTNode,
+        ArrayLiteral,
         Assignment,
         BinaryOp,
         Break,
+        ClassDef,
         Continue,
+        Conversion,
+        FieldAccess,
+        FieldAssignment,
+        FieldIncrement,
         For,
+        ForEach,
+        Index,
+        IndexAssignment,
+        IndexIncrement,
+        MethodCall,
+        NewArray,
+        NewObject,
         FunctionCall,
         FunctionDef,
         Identifier,
@@ -15,18 +29,37 @@ try:
         Print,
         Program,
         Return,
+        This,
         UnaryOp,
         VariableDeclaration,
         While,
     )
-    from compiler.diagnostics import Diagnostic, Note, closest_name, make_error
+    from compiler.diagnostics import MAIN_FILE, Diagnostic, Note, closest_name, make_error
+    from compiler.lexer import char_source
+    from compiler.array_types import BASE_NAMES, array_of, base_type, element_type, is_array, type_text
+    from compiler.py_imports import PY_TYPE, PyConvert, PyImport, PySemantic
+    from compiler.c_semantic import C_PTR_TYPE, CSemantic
 except ImportError:
     from ast_nodes import (
+        ASTNode,
+        ArrayLiteral,
         Assignment,
         BinaryOp,
         Break,
+        ClassDef,
         Continue,
+        Conversion,
+        FieldAccess,
+        FieldAssignment,
+        FieldIncrement,
         For,
+        ForEach,
+        Index,
+        IndexAssignment,
+        IndexIncrement,
+        MethodCall,
+        NewArray,
+        NewObject,
         FunctionCall,
         FunctionDef,
         Identifier,
@@ -37,20 +70,30 @@ except ImportError:
         Print,
         Program,
         Return,
+        This,
         UnaryOp,
         VariableDeclaration,
         While,
     )
-    from diagnostics import Diagnostic, Note, closest_name, make_error
+    from diagnostics import MAIN_FILE, Diagnostic, Note, closest_name, make_error
+    from lexer import char_source
+    from array_types import BASE_NAMES, array_of, base_type, element_type, is_array, type_text
+    from py_imports import PY_TYPE, PyConvert, PyImport, PySemantic
+    from c_semantic import C_PTR_TYPE, CSemantic
 
 
 literal_to_type = {
     "INTEGER": "INT_TYPE",
     "FLOAT": "FLOAT_TYPE",
     "STRING": "STRING_TYPE",
+    "CHAR": "CHAR_TYPE",
     "TRUE": "BOOL_TYPE",
     "FALSE": "BOOL_TYPE",
+    "NULL": "NULL_TYPE",
 }
+
+# The type of `null`: it fits any class type.
+NULL_TYPE = "NULL_TYPE"
 
 numeric_types = ["INT_TYPE", "FLOAT_TYPE"]
 
@@ -76,7 +119,18 @@ type_names = {
     "FLOAT_TYPE": "float",
     "STRING_TYPE": "string",
     "BOOL_TYPE": "bool",
+    "CHAR_TYPE": "char",
     "VOID_TYPE": "void",
+    "PY_TYPE": "py",
+    "C_PTR_TYPE": "c.ptr",
+}
+
+# Conversions written like a call, `int(c)`: (to, from) pairs that exist.
+conversions = {
+    ("INT_TYPE", "CHAR_TYPE"),
+    ("CHAR_TYPE", "INT_TYPE"),
+    ("INT_TYPE", "INT_TYPE"),
+    ("CHAR_TYPE", "CHAR_TYPE"),
 }
 
 sample_values = {
@@ -84,6 +138,7 @@ sample_values = {
     "FLOAT_TYPE": "1.5",
     "STRING_TYPE": '"text"',
     "BOOL_TYPE": "true",
+    "CHAR_TYPE": "'a'",
 }
 
 symbols = {
@@ -110,29 +165,54 @@ symbols = {
     "MINUS_MINUS": "--",
 }
 
-builtin_functions = ["print", "println"]
+builtin_functions = ["print", "println", "len"]
+
+array_methods = ["push", "pop"]
 
 
 def type_name(type_token):
+    if is_array(type_token):
+        return type_text(type_token)
+    if type_token == NULL_TYPE:
+        return "null"
     return type_names.get(type_token, type_token)
+
+
+def is_class_type(type_):
+    """True for a class type (`Point`, `lib.shapes.Circle`), not an array."""
+    return (isinstance(type_, str) and not is_array(type_) and type_ not in BASE_NAMES
+            and type_ != NULL_TYPE)
 
 
 def a_type(type_token):
     if type_token == "VOID_TYPE":
         return "nothing (void)"
+    if type_token == NULL_TYPE:
+        return "`null`"
     name = type_name(type_token)
-    article = "an" if name[0] in "aeiou" else "a"
+    article = "an" if name[0].lower() in "aeiou" else "a"
     return f"{article} {name}"
 
 
 def expression_text(node):
     """Source-like text of an expression, for help messages."""
+    if isinstance(node, This):
+        return "this"
+    if isinstance(node, FieldAccess):
+        return f"{expression_text(node.object)}.{node.name}"
+    if isinstance(node, NewObject):
+        arguments = ", ".join(expression_text(a) for a in node.arguments)
+        return f"new {node.class_name}({arguments})"
     if isinstance(node, Literal):
         if node.type == "STRING":
             return f'"{node.value}"'
+        if node.type == "CHAR":
+            return char_source(node.value)
         return node.value
     if isinstance(node, Identifier):
         return node.name
+    if isinstance(node, Conversion):
+        return f"{type_name(node.type)}({expression_text(node.value)})"
     if isinstance(node, FunctionCall):
         arguments = ", ".join(expression_text(a) for a in node.arguments)
         return f"{node.name}({arguments})"
@@ -141,6 +221,15 @@ def expression_text(node):
         if isinstance(node.operand, BinaryOp):
             operand = f"({operand})"
         return f"{symbols.get(node.operator, node.operator)}{operand}"
+    if isinstance(node, Index):
+        return f"{expression_text(node.array)}[{expression_text(node.index)}]"
+    if isinstance(node, MethodCall):
+        arguments = ", ".join(expression_text(a) for a in node.arguments)
+        return f"{expression_text(node.object)}.{node.name}({arguments})"
+    if isinstance(node, ArrayLiteral):
+        return "[" + ", ".join(expression_text(e) for e in node.elements) + "]"
+    if isinstance(node, NewArray):
+        return f"new {type_name(node.element_type)}[{expression_text(node.size)}]"
     if isinstance(node, BinaryOp):
         left = expression_text(node.left)
         right = expression_text(node.right)
@@ -180,6 +269,13 @@ def bool_help(type_token, node, keyword=None):
 
 def mismatch_help(expected, actual, node, example_prefix=""):
     """A concrete fix for a value of type `actual` where `expected` is needed."""
+    if actual == NULL_TYPE:
+        return "`null` means \"no object\": it can only be stored where a class type such as `Point` is expected"
+    if expected == C_PTR_TYPE:
+        return ("a `c.ptr` is a C pointer: it comes from a C function or `c.box()`; "
+                "`null` is the NULL pointer")
+    if is_class_type(actual) and not is_class_type(expected):
+        return None
     literal = node if isinstance(node, Literal) else None
     value = literal.value if literal else None
     if literal:
@@ -197,6 +293,16 @@ def mismatch_help(expected, actual, node, example_prefix=""):
             return f"remove the quotes: `{value}`"
         if expected == "BOOL_TYPE" and actual == "INT_TYPE" and value in ("0", "1"):
             return "use `true` or `false`"
+        if expected == "CHAR_TYPE" and actual == "STRING_TYPE" and len(value) == 1:
+            return f"a char uses single quotes: `{char_source(value)}`"
+        if expected == "STRING_TYPE" and actual == "CHAR_TYPE" and value.isprintable() and value not in '"\\':
+            return f'a string uses double quotes: `"{value}"`'
+    if expected == "INT_TYPE" and actual == "CHAR_TYPE":
+        return f"write `int({expression_text(node)})` to get the character's code"
+    if expected == "CHAR_TYPE" and actual == "INT_TYPE":
+        return f"write `char({expression_text(node)})` to turn a code into a char"
+    if expected == "STRING_TYPE" and actual == "CHAR_TYPE":
+        return f'write `"" + {expression_text(node)}` to make a string from a char'
     if expected == "BOOL_TYPE":
         help = bool_help(actual, node)
         if help:
@@ -220,8 +326,14 @@ class SemanticError(Exception):
     pass
 
 
-class SemanticAnalyzer:
-    def __init__(self):
+class SemanticAnalyzer(PySemantic, CSemantic):
+    def __init__(self, path=None):
+        # `path`: the file being checked; `import utils;` looks next to it
+        # (without one: in the current folder).
+        self.path = path
+        self.main_module = None
+        # The module whose code is being checked (compiler/modules.py).
+        self.module = None
         self.functions = {}
         self.global_variables = {}
         self.scopes = []
@@ -231,9 +343,13 @@ class SemanticAnalyzer:
         self.global_positions = {}
         self.scope_positions = []
         self.current_function = None
-        # How many loops the statement being checked is inside (for `break`).
-        self.loop_depth = 0
         self.declarations = []
+        # How many loops the statement being checked is inside (in this function).
+        self.loop_depth = 0
+        # Classes by full name (`Point`, `lib.shapes.Circle`): see register_classes.
+        self.classes = {}
+        # The class whose method (or constructor) is being checked.
+        self.current_class = None
 
     # ---------------------------------------------------------------- helpers
 
@@ -252,52 +368,144 @@ class SemanticAnalyzer:
 
     def signature_note(self, name, message=None):
         node = self.function_nodes.get(name)
+        c_note = self.c_signature_note(node, name) if node is not None else None
+        if c_note is not None:
+            return c_note
         if node is None or not hasattr(node, "signature_span"):
             return []
         line, column, end_line, end_column = node.signature_span
         length = end_column - column if end_line == line else 10**6
-        return [Note(message or f"`{name}` is defined here", line, column, length)]
+        return [Note(message or f"`{name}` is defined here", line, column, length,
+                     file=self.note_file(node))]
+
+    def note_file(self, node):
+        """Note.file for a note on `node`: set when `node` is in another file
+        (module) than the code being checked."""
+        origin = getattr(node, "origin", None)
+        if origin is None or origin is self.module:
+            return None
+        return MAIN_FILE if origin is self.main_module else origin.display
 
     def name_position(self, node):
         line = getattr(node, "name_line", node.line)
         column = getattr(node, "name_column", node.column)
-        return (line, column, len(node.name))
+        return (line, column, len(getattr(node, "local_name", node.name)))
 
     def collect_declarations(self, statements, function):
         """Every variable declaration in the program, for "declared later" hints."""
         for node in statements:
             if isinstance(node, VariableDeclaration):
+                node.declared_in = self.module
                 self.declarations.append((node, function))
             elif isinstance(node, FunctionDef):
                 self.collect_declarations(node.body, node.name)
+            elif isinstance(node, ClassDef):
+                for member in self.members(node):
+                    self.collect_declarations(member.body, member.name)
             elif isinstance(node, If):
                 self.collect_declarations(node.body, function)
                 if node.else_body is not None:
                     self.collect_declarations(node.else_body, function)
-            elif isinstance(node, While):
+            elif isinstance(node, (While, ForEach)):
                 self.collect_declarations(node.body, function)
             elif isinstance(node, For):
                 self.collect_declarations([node.init], function)
                 self.collect_declarations(node.body, function)
 
     def visible_variable_names(self):
-        names = list(self.global_variables)
+        names = []
+        prefix = self.module.prefix if self.module else ""
+        for key in self.global_variables:
+            if key.startswith(prefix) and "." not in key[len(prefix):]:
+                names.append(key[len(prefix):])
+        if self.module is not None:
+            for alias, target in self.module.imports.items():
+                for key in self.global_variables:
+                    if key.startswith(target.prefix) and "." not in key[len(target.prefix):]:
+                        names.append(alias + "." + key[len(target.prefix):])
         for scope in self.scopes:
             names.extend(scope)
+        if self.current_class is not None:
+            names.extend(self.classes[self.current_class]["fields"])
         return names
+
+    @staticmethod
+    def members(node):
+        """The constructor (if any) and the methods of a ClassDef."""
+        return ([node.constructor] if node.constructor is not None else []) + list(node.methods)
 
     # ------------------------------------------------------------ the checks
 
     def analyze(self, program):
         if not isinstance(program, Program):
             raise SemanticError("Expected a Program AST node")
-        self.collect_declarations(program.statements, None)
-        self.register_functions(program)
+        try:
+            from compiler.modules import resolve_imports
+        except ImportError:
+            from modules import resolve_imports
+        self.main_module = resolve_imports(program, self.path)
         for statement in program.statements:
-            self.check_statement(statement)
+            self.module = getattr(statement, "origin", self.main_module)
+            self.collect_declarations([statement], None)
+        with self.in_module():
+            self.register_classes(program)
+        self.resolve_program_types(program)
+        with self.in_module():
+            self.register_functions(program)
+        for statement in program.statements:
+            self.module = getattr(statement, "origin", self.main_module)
+            with self.in_module():
+                self.check_statement(statement)
+        self.erase_c_types(program)  # `c.ptr` is an int from here on
+
+    def in_module(self):
+        """Marks an error raised in an imported module with its file."""
+        analyzer = self
+
+        class Marker:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, kind, error, traceback):
+                module = analyzer.module
+                if (error is not None and isinstance(error, (SyntaxError, SemanticError))
+                        and module is not None and module is not analyzer.main_module
+                        and not hasattr(error, "path")):
+                    error.path = module.display
+                return False
+
+        return Marker()
+
+    def parameter_types(self, statement, what=None):
+        """The parameter types of a function, method or constructor (an
+        error for two parameters with the same name)."""
+        seen_names = []
+        parameter_types = []
+        positions = getattr(statement, "parameter_positions", None)
+        for index, param in enumerate(statement.parameters):
+            if param["name"] in seen_names:
+                where = (statement.line, statement.column, 1)
+                notes = []
+                if positions:
+                    where = positions[index]
+                    first = positions[seen_names.index(param["name"])]
+                    notes = [Note("first used here", *first)]
+                raise self.error(
+                    f"duplicate parameter `{param['name']}` in `{what or statement.name}`",
+                    where,
+                    "used again here",
+                    "every parameter needs its own name",
+                    notes,
+                )
+            seen_names.append(param["name"])
+            parameter_types.append(param["type"])
+        return parameter_types
 
     def register_functions(self, program):
         for statement in program.statements:
+            self.module = getattr(statement, "origin", self.main_module)
+            if isinstance(statement, ClassDef):
+                self.register_class_members(statement)
             if isinstance(statement, FunctionDef):
                 if statement.name in self.functions:
                     first = self.function_nodes[statement.name]
@@ -309,31 +517,492 @@ class SemanticAnalyzer:
                         "(two functions cannot share a name)",
                         [Note("first defined here", *self.name_position(first))],
                     )
-                seen_names = []
-                parameter_types = []
-                positions = getattr(statement, "parameter_positions", None)
-                for index, param in enumerate(statement.parameters):
-                    if param["name"] in seen_names:
-                        where = (statement.line, statement.column, 1)
-                        notes = []
-                        if positions:
-                            where = positions[index]
-                            first = positions[seen_names.index(param["name"])]
-                            notes = [Note("first used here", *first)]
-                        raise self.error(
-                            f"duplicate parameter `{param['name']}` in `{statement.name}`",
-                            where,
-                            "used again here",
-                            "every parameter needs its own name",
-                            notes,
-                        )
-                    seen_names.append(param["name"])
-                    parameter_types.append(param["type"])
+                parameter_types = self.parameter_types(statement)
                 self.functions[statement.name] = {
                     "param_types": parameter_types,
                     "return_type": statement.return_type,
                 }
                 self.function_nodes[statement.name] = statement
+
+    # ---------------------------------------------------------------- classes
+
+    def register_classes(self, program):
+        """Every class's full name, before any type is looked at (a class
+        can be used above its declaration, and in itself)."""
+        for statement in program.statements:
+            self.module = getattr(statement, "origin", self.main_module)
+            if not isinstance(statement, ClassDef):
+                continue
+            if statement.name in self.classes:
+                first = self.classes[statement.name]["node"]
+                raise self.error(
+                    f"class `{self.local_class_name(statement.name)}` is already defined",
+                    self.name_position(statement),
+                    "defined again here",
+                    "rename one of them",
+                    [Note("first defined here", *self.name_position(first))],
+                )
+            self.classes[statement.name] = {
+                "node": statement,
+                "fields": {},
+                "field_nodes": {},
+                "methods": {},
+                "constructor": None,
+            }
+
+    def register_class_members(self, node):
+        info = self.classes[node.name]
+        shown = self.local_class_name(node.name)
+        for field in node.fields:
+            if field.name in info["fields"]:
+                first = info["field_nodes"][field.name]
+                raise self.error(
+                    f"the class `{shown}` already has a field `{field.name}`",
+                    self.name_position(field),
+                    "declared again here",
+                    "every field needs its own name",
+                    [Note("first declared here", *self.name_position(first))],
+                )
+            info["fields"][field.name] = field.type
+            info["field_nodes"][field.name] = field
+        if node.constructor is not None:
+            constructor = node.constructor
+            info["constructor"] = {
+                "param_types": self.parameter_types(constructor, f"the constructor of `{shown}`"),
+                "node": constructor,
+            }
+            self.function_nodes[constructor.name] = constructor
+        for method in node.methods:
+            member = method.member_name
+            where = self.name_position(method)
+            if member in info["methods"]:
+                first = info["methods"][member]["node"]
+                raise self.error(
+                    f"the class `{shown}` already has a method `{member}`",
+                    where,
+                    "defined again here",
+                    "rename one of them; Gexo has no overloading "
+                    "(two methods cannot share a name)",
+                    [Note("first defined here", *self.name_position(first))],
+                )
+            if member in info["fields"]:
+                raise self.error(
+                    f"the class `{shown}` has a field and a method both called `{member}`",
+                    where,
+                    "a method with a field's name",
+                    "rename the method or the field",
+                    [Note("the field is declared here", *self.name_position(info["field_nodes"][member]))],
+                )
+            if method.name in self.functions:
+                raise self.error(
+                    f"the method `{shown}.{member}` has the same full name as a function of the "
+                    f"module `{shown}`",
+                    where,
+                    "name clash",
+                    "rename the class, the method or the module",
+                )
+            info["methods"][member] = {
+                "param_types": self.parameter_types(method, f"{shown}.{member}"),
+                "return_type": method.return_type,
+                "node": method,
+            }
+            self.function_nodes[method.name] = method
+
+    def local_class_name(self, key):
+        """How a class is named in messages: `Point`, or `shapes.Circle`
+        for a class of an imported module (as the code names it)."""
+        info = self.classes.get(key)
+        node = info["node"] if info else None
+        local = getattr(node, "local_name", None)
+        if local is None:
+            return key
+        origin = getattr(node, "origin", None)
+        if origin is self.module:
+            return local
+        return f"{origin.name.split('.')[-1]}.{local}" if origin is not None else key
+
+    def class_text(self, type_):
+        """A type as written in messages, with module classes shortened."""
+        base = base_type(type_)
+        if base in self.classes:
+            return self.local_class_name(base) + type_[len(base):]
+        return type_name(type_)
+
+    def resolve_program_types(self, program):
+        """Gives every type written in the program its full name: `Point`
+        in the module `lib.shapes` (or `shapes.Point` in a file that
+        imports it) becomes `lib.shapes.Point`. Unknown types are errors."""
+        if getattr(program, "types_resolved", False):
+            return
+        for statement in program.statements:
+            self.module = getattr(statement, "origin", self.main_module)
+            with self.in_module():
+                self.resolve_types_in(statement)
+        program.types_resolved = True
+
+    def resolve_types_in(self, node):
+        if isinstance(node, list):
+            for item in node:
+                self.resolve_types_in(item)
+            return
+        if not isinstance(node, ASTNode):
+            return
+        if isinstance(node, (VariableDeclaration, ForEach)):
+            node.type = self.full_type(node.type, getattr(node, "type_position", None) or location(node))
+        elif isinstance(node, FunctionDef):
+            for param in node.parameters:
+                param["type"] = self.full_type(param["type"], param.get("type_position") or location(node))
+            node.return_type = self.full_type(node.return_type,
+                                              getattr(node, "return_type_position", None) or location(node))
+        elif isinstance(node, NewArray):
+            node.element_type = self.full_type(node.element_type,
+                                               getattr(node, "type_position", None) or location(node))
+        elif isinstance(node, NewObject):
+            node.class_name = self.class_key(node.class_name,
+                                             getattr(node, "type_position", None) or location(node))
+        for name, value in vars(node).items():
+            if name != "origin" and isinstance(value, (list, ASTNode)):
+                self.resolve_types_in(value)
+
+    def full_type(self, type_, where):
+        base = base_type(type_)
+        if base == "c.ptr":
+            return C_PTR_TYPE + type_[len(base):]
+        if base in BASE_NAMES:
+            return type_
+        return self.class_key(base, where) + type_[len(base):]
+
+    def visible_class_names(self):
+        prefix = self.module.prefix if self.module else ""
+        names = [k[len(prefix):] for k in self.classes
+                 if k.startswith(prefix) and "." not in k[len(prefix):]]
+        if self.module is not None:
+            for alias, target in self.module.imports.items():
+                names += [alias + "." + k[len(target.prefix):] for k in self.classes
+                          if k.startswith(target.prefix) and "." not in k[len(target.prefix):]]
+        return names
+
+    def class_key(self, name, where):
+        """The full name of the class `name` as the current module writes it."""
+        if not isinstance(where, tuple):
+            where = location(where)
+        where = (where[0], where[1], len(name))
+        if "." in name:
+            alias, member = name.split(".", 1)
+            target = self.module.imports.get(alias) if self.module is not None else None
+            if target is None:
+                help = f"add `import {alias};` at the top of the file"
+                raise self.error(f"cannot find module `{alias}`", (where[0], where[1], len(alias)),
+                                 "not imported", help)
+            key = target.prefix + member
+            if key in self.classes:
+                return key
+            members = [k[len(target.prefix):] for k in self.classes
+                       if k.startswith(target.prefix) and "." not in k[len(target.prefix):]]
+            suggestion = closest_name(member, members)
+            if suggestion is not None:
+                help = f"did you mean `{alias}.{suggestion}`?"
+            elif members:
+                help = f"the module `{alias}` has: " + ", ".join(f"`{m}`" for m in sorted(members))
+            else:
+                help = f"the module `{alias}` has no classes"
+            raise self.error(f"the module `{alias}` has no class `{member}`", where, "not found", help)
+        key = self.global_key(name)
+        if key in self.classes:
+            return key
+        try:
+            from compiler.parser import foreign_type_names
+        except ImportError:
+            from parser import foreign_type_names
+        if name in foreign_type_names:
+            help = f"write `{foreign_type_names[name]}`"
+        else:
+            visible = self.visible_class_names()
+            in_modules = [n for n in visible if n.split(".")[-1] == name]
+            suggestion = closest_name(name, visible)
+            if in_modules:
+                help = (f"did you mean `{in_modules[0]}`? A module's classes are used with the "
+                        "module's name in front")
+            elif suggestion is not None:
+                help = f"did you mean `{suggestion}`?"
+            else:
+                help = ("Gexo's types are `int`, `float`, `string`, `char`, `bool`, arrays and "
+                        f"classes; declare one with `class {name} {{ ... }}`")
+        raise self.error(f"unknown type `{name}`", where, "not a type", help)
+
+    def compatible(self, expected, actual):
+        """True if a value of type `actual` can go where `expected` is
+        needed: the same type, or `null` for a class type."""
+        return expected == actual or (actual == NULL_TYPE and (is_class_type(expected) or expected in (PY_TYPE, C_PTR_TYPE)))
+
+    def this_field(self, name):
+        """The type of the field `name` of the current class (a bare field
+        name inside a method), or None."""
+        if self.current_class is None or "." in name:
+            return None
+        return self.classes[self.current_class]["fields"].get(name)
+
+    def check_class(self, node):
+        info = self.classes[node.name]
+        outer = (self.current_class, self.current_function, self.scopes, self.scope_positions)
+        self.current_class = node.name
+        # Field initializers run in the constructor, before its body.
+        self.current_function = node.name + ".new"
+        self.scopes = [{}]
+        self.scope_positions = [{}]
+        for field in node.fields:
+            if field.value is None:
+                continue
+            value_type = self.py_fit(field, "value", field.type)
+            if not self.compatible(field.type, value_type):
+                raise self.error(
+                    f"mismatched types: the field `{field.name}` is declared as "
+                    f"{self.class_text(field.type)}, but the value is {a_type(value_type)}",
+                    field.value,
+                    f"this is {a_type(value_type)}",
+                    mismatch_help(field.type, value_type, field.value,
+                                  f"{type_name(field.type)} {field.name} = "),
+                )
+        self.current_class, self.current_function, self.scopes, self.scope_positions = outer
+        self.current_class = node.name
+        for member in self.members(node):
+            self.check_function_def(member)
+        self.current_class = outer[0]
+        del info
+
+    def check_this(self, node):
+        if self.current_class is None:
+            raise self.error(
+                "`this` can only be used inside a method or a constructor",
+                (node.line, node.column, 4),
+                "not inside a class",
+                "`this` is the object a method runs for; outside a class, use a variable",
+            )
+        return self.current_class
+
+    def check_dotted_object(self, obj, member):
+        """`name.member` where `name` is not a variable: a module that was
+        not imported, or a class used like an object."""
+        if not isinstance(obj, Identifier) or "." in obj.name or self.is_variable_name(obj.name):
+            return
+        if self.global_key(obj.name) in self.classes:
+            raise self.error(
+                f"`{obj.name}` is a class, not an object",
+                (obj.line, obj.column, len(obj.name)),
+                "a class",
+                f"fields and methods belong to objects: make one with `new {obj.name}(...)` "
+                "and use that (Gexo has no static members yet)",
+            )
+        self.module_member(f"{obj.name}.{member}", obj)
+
+    def object_class(self, node, object_type, what):
+        """The class of an object whose `what` (a field or method) is used."""
+        if is_class_type(object_type):
+            return object_type
+        name = node.name
+        where = (node.line, node.column, len(name))
+        if object_type == NULL_TYPE:
+            raise self.error(f"`null` has no {what}s", node.object, "this is `null`")
+        if is_array(object_type):
+            help = "arrays have the methods `push(value)` and `pop()`"
+            if name in ("length", "size", "len", "count"):
+                help = f"the length of an array is `len({expression_text(node.object)})`"
+            raise self.error(f"arrays have no {what} `{name}`", where, "not found", help)
+        if object_type == "STRING_TYPE" and isinstance(node.object, Identifier):
+            alias = node.object.name
+            raise self.error(
+                f"`{alias}` is a variable, and Gexo has no `.` member access",
+                (node.object.line, node.object.column, len(alias)),
+                f"this is {a_type(object_type)}",
+                f"functions are called with the value as an argument, for example "
+                f"`strings.len({alias})` after `import strings;`",
+            )
+        raise self.error(
+            f"{a_type(object_type)} has no {what}s; only objects of a class have them",
+            node.object,
+            f"this is {a_type(object_type)}",
+        )
+
+    def check_field_access(self, node):
+        self.check_dotted_object(node.object, node.name)
+        object_type = self.check_expression(node.object)
+        if object_type == PY_TYPE:
+            return self.check_py_attribute(node)
+        key = self.object_class(node, object_type, "field")
+        info = self.classes[key]
+        if node.name not in info["fields"]:
+            where = (node.line, node.column, len(node.name))
+            shown = self.local_class_name(key)
+            if node.name in info["methods"]:
+                raise self.error(
+                    f"`{node.name}` is a method of `{shown}`, not a field",
+                    where,
+                    "a method",
+                    f"call it with parentheses: `{expression_text(node)}(...)`",
+                )
+            suggestion = closest_name(node.name, list(info["fields"]))
+            if suggestion is not None:
+                help = f"did you mean `{suggestion}`?"
+            elif info["fields"]:
+                help = f"the fields of `{shown}` are " + ", ".join(f"`{f}`" for f in info["fields"])
+            else:
+                help = f"`{shown}` has no fields"
+            raise self.error(f"the class `{shown}` has no field `{node.name}`", where, "unknown field", help)
+        node.class_key = key
+        return info["fields"][node.name]
+
+    def check_call_arguments(self, node, shown, call_text, key, parameter_types, definition):
+        """Checks the number and the types of a call's arguments. `shown`
+        names what is called in messages, `call_text` starts the example
+        call, `key` is its entry in function_nodes."""
+        if len(node.arguments) != len(parameter_types):
+            expected = len(parameter_types)
+            given = len(node.arguments)
+            plural = "argument" if expected == 1 else "arguments"
+            names = ", ".join(p["name"] for p in definition.parameters) if definition else ""
+            raise self.error(
+                f"{shown} expects {expected} {plural}, but {given} "
+                f"{'was' if given == 1 else 'were'} given",
+                node,
+                f"{given} given here",
+                f"call it like `{call_text}({names})`",
+                self.signature_note(key) if definition else [],
+            )
+        positions = getattr(definition, "parameter_positions", None)
+        for index, (argument, expected_type) in enumerate(zip(node.arguments, parameter_types)):
+            actual_type = self.py_fit_item(node.arguments, index, expected_type)
+            argument = node.arguments[index]
+            if not self.compatible(expected_type, actual_type):
+                parameter = definition.parameters[index]["name"]
+                notes = []
+                if positions:
+                    notes = [Note(
+                        f"parameter `{parameter}` is declared as {self.class_text(expected_type)} here",
+                        *positions[index],
+                        file=self.note_file(definition),
+                    )]
+                raise self.error(
+                    f"mismatched types: {shown} expects {a_type(expected_type)} "
+                    f"for `{parameter}`, but got {a_type(actual_type)}",
+                    argument,
+                    f"this is {a_type(actual_type)}",
+                    mismatch_help(expected_type, actual_type, argument),
+                    notes,
+                )
+
+    def check_new_object(self, node):
+        key = node.class_name
+        info = self.classes[key]
+        shown = self.local_class_name(key)
+        constructor = info["constructor"]
+        if constructor is None:
+            if node.arguments:
+                raise self.error(
+                    f"`new {shown}(...)` takes no arguments: the class `{shown}` has no constructor",
+                    node,
+                    f"{len(node.arguments)} given here",
+                    f"write `new {shown}()` and set the fields afterwards, or add a constructor "
+                    f"to the class: `{shown}(...) {{ ... }}`",
+                    [Note(f"`{shown}` is declared here", *self.name_position(info["node"]),
+                          file=self.note_file(info["node"]))],
+                )
+            return key
+        definition = constructor["node"]
+        self.check_call_arguments(node, f"the constructor of `{shown}`", f"new {shown}", definition.name,
+                                  constructor["param_types"], definition)
+        return key
+
+    def check_object_method(self, node, key, allow_void):
+        """`p.move(1)` (or `move(1)` inside a method of the same class)."""
+        info = self.classes[key]
+        shown = self.local_class_name(key)
+        method = info["methods"].get(node.name)
+        where = (node.line, node.column, len(node.name))
+        if method is None:
+            if node.name in info["fields"]:
+                raise self.error(
+                    f"`{node.name}` is a field of `{shown}`, not a method",
+                    where,
+                    "a field",
+                    "use it without parentheses",
+                )
+            suggestion = closest_name(node.name, list(info["methods"]))
+            if suggestion is not None:
+                help = f"did you mean `{suggestion}`?"
+            elif info["methods"]:
+                help = f"the methods of `{shown}` are " + ", ".join(f"`{m}`" for m in info["methods"])
+            else:
+                help = f"`{shown}` has no methods"
+            raise self.error(f"the class `{shown}` has no method `{node.name}`", where, "unknown method", help)
+        definition = method["node"]
+        if isinstance(node, MethodCall):
+            call_text = f"{expression_text(node.object)}.{node.name}"
+        else:
+            call_text = node.name
+        self.check_call_arguments(node, f"`{shown}.{node.name}`", call_text, definition.name,
+                                  method["param_types"], definition)
+        if method["return_type"] == "VOID_TYPE" and not allow_void:
+            raise self.error(
+                f"`{shown}.{node.name}` returns nothing (void), so it cannot be used as a value",
+                node,
+                "this call has no value",
+                f"call it as a statement on its own line: `{expression_text(node)};`, "
+                "or give the method a return type",
+                self.signature_note(definition.name),
+            )
+        node.method_key = definition.name
+        node.class_key = key
+        return method["return_type"]
+
+    def check_field_assignment(self, node):
+        field_type = self.check_field_access(node.target)
+        target_text = expression_text(node.target)
+        self.py_no_update(node.target)
+        value_type = self.py_fit(node, "value", field_type if node.operator == "EQUALS" else None)
+        self.check_value_update(node, field_type, value_type, target_text)
+
+    def check_value_update(self, node, target_type, value_type, target_text):
+        """`target = value`, `target += value` and the like, for an element
+        or a field."""
+        symbol = symbols.get(node.operator, node.operator)
+        if node.operator == "EQUALS":
+            if not self.compatible(target_type, value_type):
+                raise self.error(
+                    f"mismatched types: cannot assign {a_type(value_type)} to `{target_text}`, "
+                    f"which is {a_type(target_type)}",
+                    node.value,
+                    f"this is {a_type(value_type)}",
+                    mismatch_help(target_type, value_type, node.value, f"{target_text} = "),
+                )
+            return
+        if node.operator == "PLUS_EQUALS" and target_type == "STRING_TYPE" and value_type in ("STRING_TYPE", "CHAR_TYPE"):
+            return
+        if target_type not in numeric_types:
+            raise self.error(
+                f"`{symbol}` only works on numbers, but `{target_text}` is {a_type(target_type)}",
+                getattr(node, "operator_position", location(node)),
+                f"`{target_text}` is {a_type(target_type)}",
+                "`+=` also joins strings; `-=`, `*=` and `/=` need an int or a float",
+            )
+        if value_type != target_type:
+            raise self.error(
+                f"mismatched types: `{target_text}` is {a_type(target_type)}, but this is {a_type(value_type)}",
+                node.value,
+                f"this is {a_type(value_type)}",
+                mismatch_help(target_type, value_type, node.value, f"{target_text} {symbol} "),
+            )
+
+    def check_field_increment(self, node):
+        field_type = self.check_field_access(node.target)
+        if field_type not in numeric_types:
+            symbol = symbols.get(node.operator, node.operator)
+            target_text = expression_text(node.target)
+            raise self.error(
+                f"`{symbol}` only works on int and float, but `{target_text}` is {a_type(field_type)}",
+                node,
+                f"`{target_text}` is {a_type(field_type)}",
+            )
+
 
     def check_block(self, body):
         self.scopes.append({})
@@ -344,12 +1013,101 @@ class SemanticAnalyzer:
         self.scope_positions.pop()
 
     def lookup_variable(self, name, node, where=None, assigned_value=None):
+        if getattr(node, "resolved_name", None) == name and name in self.global_variables:
+            return self.global_variables[name]
+        if "." in name:
+            target, member = self.module_member(name, node)
+            key = target.prefix + member
+            if key not in self.global_variables:
+                raise self.unknown_member_error(name, node, target, member, "variable")
+            self.resolve(node, name, key)
+            return self.global_variables[key]
         for scope in reversed(self.scopes):
             if name in scope:
                 return scope[name]
-        if name in self.global_variables:
-            return self.global_variables[name]
+        field_type = self.this_field(name)
+        if field_type is not None:
+            # A bare field name inside a method: `x` is `this.x`.
+            if node is not None:
+                node.field_of = self.current_class
+            return field_type
+        key = self.global_key(name)
+        if key in self.global_variables:
+            self.resolve(node, name, key)
+            return self.global_variables[key]
         raise self.unknown_variable_error(name, node, where, assigned_value)
+
+    # ------------------------------------------------------------- modules
+
+    def global_key(self, name):
+        """The full name of a global or function of the current module
+        (`add` in the module `lib.utils` is `lib.utils.add`)."""
+        return self.module.prefix + name if self.module is not None else name
+
+    def resolve(self, node, name, key):
+        """Gives a use of a name its full name, for the code generator."""
+        if node is not None and getattr(node, "name", None) == name:
+            node.name = key
+            node.resolved_name = key
+
+    def is_variable_name(self, name):
+        return (name in self.global_variables or any(name in scope for scope in self.scopes)
+                or self.global_key(name) in self.global_variables
+                or self.this_field(name) is not None)
+
+    def module_member(self, name, node):
+        """For `module.member`: the imported module and the member's name."""
+        alias, member = name.split(".", 1)
+        target = self.module.imports.get(alias) if self.module is not None else None
+        if target is not None:
+            return target, member
+        where = (node.line, node.column, len(alias))
+        is_variable = alias in self.global_variables or any(alias in scope for scope in self.scopes) \
+            or self.global_key(alias) in self.global_variables
+        try:
+            from compiler.modules import std_module_names
+        except ImportError:
+            from modules import std_module_names
+        if is_variable:
+            raise self.error(
+                f"`{alias}` is a variable, and Gexo has no `.` member access",
+                where,
+                "a variable, not a module",
+                "functions are called with the value as an argument, for example "
+                f"`strings.len({alias})` after `import strings;`",
+            )
+        help = f"add `import {alias};` at the top of the file"
+        if alias not in std_module_names():
+            help += f" (the file {alias}.gx next to this one, or a standard module)"
+        raise self.error(f"cannot find module `{alias}`", where, "not imported", help)
+
+    def unknown_member_error(self, name, node, target, member, kind):
+        alias = name.split(".", 1)[0]
+        where = (node.line, node.column, len(name))
+        key = target.prefix + member
+        if kind == "variable" and key in self.functions:
+            return self.error(
+                f"`{name}` is a function, not a variable", where, "this is a function",
+                f"call it with parentheses: `{name}(...)`",
+            )
+        if kind == "function" and key in self.global_variables:
+            return self.error(
+                f"`{name}` is a variable, not a function", where, "this is a variable",
+                f"use it without parentheses: `{name}`",
+            )
+        table = self.functions if kind == "function" else self.global_variables
+        members = [k[len(target.prefix):] for k in table
+                   if k.startswith(target.prefix) and "." not in k[len(target.prefix):]]
+        suggestion = closest_name(member, members)
+        if suggestion is not None:
+            help = f"did you mean `{alias}.{suggestion}`?"
+        elif self.c_member_help(target, member):
+            help = self.c_member_help(target, member)
+        elif members:
+            help = f"the module `{alias}` has: " + ", ".join(f"`{m}`" for m in sorted(members))
+        else:
+            help = f"the module `{alias}` has no {kind}s"
+        return self.error(f"the module `{alias}` has no {kind} `{member}`", where, "not found", help)
 
     def unknown_variable_error(self, name, node, where, assigned_value):
         if where is None:
@@ -358,11 +1116,13 @@ class SemanticAnalyzer:
         label = "not found"
         if name in ("True", "False", "TRUE", "FALSE"):
             return self.error(message, where, label, f"booleans are lowercase: `{name.lower()}`")
-        if name in ("None", "null", "NULL", "nil", "undefined", "nullptr"):
+        if name in ("None", "NULL", "nil", "undefined", "nullptr", "Nothing"):
             return self.error(
-                message, where, label, "Gexo has no null value; give the variable a real value"
+                message, where, label,
+                "Gexo writes \"no object\" as `null` (only for class types); "
+                "other variables always hold a real value",
             )
-        if name in self.functions:
+        if self.global_key(name) in self.functions:
             return self.error(
                 f"`{name}` is a function, not a variable",
                 where,
@@ -374,6 +1134,7 @@ class SemanticAnalyzer:
         same_function = [
             decl for decl, function in self.declarations
             if decl.name == name and function == self.current_function
+            and getattr(decl, "declared_in", None) is self.module
         ]
         later = [d for d in same_function if self.name_position(d)[:2] > use]
         earlier = [d for d in same_function if self.name_position(d)[:2] < use]
@@ -402,6 +1163,7 @@ class SemanticAnalyzer:
         elsewhere = [
             (decl, function) for decl, function in self.declarations
             if decl.name == name and function != self.current_function and function
+            and getattr(decl, "declared_in", None) is self.module
         ]
         if elsewhere and self.current_function is not None:
             decl, function = elsewhere[0]
@@ -448,8 +1210,37 @@ class SemanticAnalyzer:
         return False
 
     def check_function_call(self, node, allow_void):
+        if (self.current_class is not None and "." not in node.name
+                and getattr(node, "resolved_name", None) != node.name
+                and node.name in self.classes[self.current_class]["methods"]):
+            # `move(1)` inside a method: `this.move(1)`.
+            node.method_of = self.current_class
+            return self.check_object_method(node, self.current_class, allow_void)
+        if getattr(node, "resolved_name", None) != node.name:
+            node.written_length = len(node.name)  # for errors at C calls
+            if "." in node.name:
+                target, member = self.module_member(node.name, node)
+                key = target.prefix + member
+                if key not in self.functions:
+                    raise self.unknown_member_error(node.name, node, target, member, "function")
+                self.resolve(node, node.name, key)
+            elif self.global_key(node.name) in self.functions:
+                self.resolve(node, node.name, self.global_key(node.name))
+        if node.name == "len" and "len" not in self.functions:
+            return self.check_len(node)
+        if node.name == "py" and "py" not in self.functions and not self.is_variable_name("py"):
+            return self.check_py_from(node)
+        if node.name not in self.functions and self.py_variable_call(node):
+            return self.check_py_call(node, PY_TYPE)
         if node.name not in self.functions:
             where = (node.line, node.column, len(node.name))
+            if self.global_key(node.name) in self.classes:
+                raise self.error(
+                    f"`{node.name}` is a class, not a function",
+                    where,
+                    "a class",
+                    f"to make an object, write `new {expression_text(node)}`",
+                )
             if node.name == "not":
                 raise self.error(
                     "Gexo writes `not` as `!`", where, "use `!` here",
@@ -463,8 +1254,19 @@ class SemanticAnalyzer:
                         "this is a variable",
                         f"use it without parentheses: `{node.name}`",
                     )
-            suggestion = closest_name(node.name, list(self.functions) + builtin_functions)
-            if suggestion is not None:
+            prefix = self.module.prefix if self.module is not None else ""
+            own = [k[len(prefix):] for k in self.functions
+                   if k.startswith(prefix) and "." not in k[len(prefix):]]
+            in_modules = []
+            if self.module is not None:
+                for alias, target in self.module.imports.items():
+                    if target.prefix + node.name in self.functions:
+                        in_modules.append(f"{alias}.{node.name}")
+            suggestion = closest_name(node.name, own + builtin_functions)
+            if in_modules:
+                help = (f"did you mean `{in_modules[0]}`? A module's functions are "
+                        "called with the module's name in front")
+            elif suggestion is not None:
                 help = f"did you mean `{suggestion}`?"
             else:
                 help = (
@@ -478,42 +1280,8 @@ class SemanticAnalyzer:
         parameter_types = signature["param_types"]
         return_type = signature["return_type"]
         definition = self.function_nodes[node.name]
-
-        if len(node.arguments) != len(parameter_types):
-            expected = len(parameter_types)
-            given = len(node.arguments)
-            plural = "argument" if expected == 1 else "arguments"
-            names = ", ".join(p["name"] for p in definition.parameters)
-            raise self.error(
-                f"`{node.name}` expects {expected} {plural}, but {given} "
-                f"{'was' if given == 1 else 'were'} given",
-                node,
-                f"{given} given here",
-                f"call it like `{node.name}({names})`",
-                self.signature_note(node.name),
-            )
-
-        positions = getattr(definition, "parameter_positions", None)
-        for index, (argument, expected_type) in enumerate(
-            zip(node.arguments, parameter_types)
-        ):
-            actual_type = self.check_expression(argument)
-            if actual_type != expected_type:
-                parameter = definition.parameters[index]["name"]
-                notes = []
-                if positions:
-                    notes = [Note(
-                        f"parameter `{parameter}` is declared as {type_name(expected_type)} here",
-                        *positions[index],
-                    )]
-                raise self.error(
-                    f"mismatched types: `{node.name}` expects {a_type(expected_type)} "
-                    f"for `{parameter}`, but got {a_type(actual_type)}",
-                    argument,
-                    f"this is {a_type(actual_type)}",
-                    mismatch_help(expected_type, actual_type, argument),
-                    notes,
-                )
+        self.check_c_call(node, definition)
+        self.check_call_arguments(node, f"`{node.name}`", node.name, node.name, parameter_types, definition)
 
         if return_type == "VOID_TYPE" and not allow_void:
             raise self.error(
@@ -527,15 +1295,39 @@ class SemanticAnalyzer:
 
         return return_type
 
-    def check_expression(self, node, allow_void=False):
+    def check_expression(self, node, allow_void=False, expected=None):
+        """The type of an expression. `expected`: the type the value must
+        have where it goes, if known (it gives `[]` its type)."""
+        if isinstance(node, PyImport):
+            return self.check_py_import(node)
+        if isinstance(node, PyConvert):
+            return node.target
+        if isinstance(node, ArrayLiteral):
+            return self.check_array_literal(node, expected)
+        if isinstance(node, NewArray):
+            return self.check_new_array(node)
+        if isinstance(node, Index):
+            return self.check_index(node)
+        if isinstance(node, MethodCall):
+            return self.check_method_call(node, allow_void)
+        if isinstance(node, This):
+            return self.check_this(node)
+        if isinstance(node, FieldAccess):
+            return self.check_field_access(node)
+        if isinstance(node, NewObject):
+            return self.check_new_object(node)
+
         if isinstance(node, Literal):
-            return literal_to_type[node.type]
+            return self.c_null(node, expected) or literal_to_type[node.type]
 
         if isinstance(node, Identifier):
             return self.lookup_variable(node.name, node)
 
         if isinstance(node, FunctionCall):
             return self.check_function_call(node, allow_void)
+
+        if isinstance(node, Conversion):
+            return self.check_conversion(node)
 
         if isinstance(node, UnaryOp):
             operand_type = self.check_expression(node.operand)
@@ -565,29 +1357,312 @@ class SemanticAnalyzer:
 
         if isinstance(node, BinaryOp):
             left_type = self.check_expression(node.left)
-            right_type = self.check_expression(node.right)
+            right_type = self.check_expression(
+                node.right, expected=left_type if is_array(left_type) else None
+            )
             return self.check_binary(node, left_type, right_type)
 
         raise SemanticError(f"Unknown expression node: {node!r}")
 
+    def check_conversion(self, node):
+        value_type = self.check_expression(node.value)
+        target = node.type
+        if value_type == PY_TYPE:
+            return self.check_py_conversion(node, value_type)
+        if (target, value_type) in conversions:
+            return target
+        name = type_name(target)
+        text = expression_text(node.value)
+        if target == "STRING_TYPE" and value_type == "CHAR_TYPE":
+            help = f'to make a string from a char, join it to one: `"" + {text}`'
+        elif target == "STRING_TYPE":
+            help = (
+                "Gexo does not turn other values into strings yet; "
+                "print the parts one after another instead"
+            )
+        elif {target, value_type} == {"INT_TYPE", "FLOAT_TYPE"}:
+            help = "Gexo does not convert between int and float with `int(...)` or `float(...)` yet"
+        else:
+            help = "the conversions so far are `int(c)` for a char's code and `char(n)` for the char with code `n`"
+        raise self.error(
+            f"cannot convert {a_type(value_type)} to {a_type(target)} with `{name}(...)`",
+            node,
+            f"{name}({type_name(value_type)}) does not exist",
+            help,
+        )
+
+    # ---------------------------------------------------------------- arrays
+
+    def array_needed(self, node, array_type, what):
+        """An error unless `array_type` is an array type."""
+        if is_array(array_type):
+            return
+        raise self.error(
+            f"{what} needs an array, but `{expression_text(node)}` is {a_type(array_type)}",
+            node,
+            f"this is {a_type(array_type)}",
+            "make an array with `[1, 2, 3]` or `new int[size]`",
+        )
+
+    def int_needed(self, node, what):
+        index_type = self.check_expression(node)
+        if index_type != "INT_TYPE":
+            raise self.error(
+                f"{what} must be an int, but this is {a_type(index_type)}",
+                node,
+                f"this is {a_type(index_type)}",
+                mismatch_help("INT_TYPE", index_type, node),
+            )
+
+    def check_array_literal(self, node, expected):
+        element = element_type(expected) if is_array(expected) else None
+        if not node.elements and element is None:
+            raise self.error(
+                "cannot tell the type of an empty array `[]` here",
+                node,
+                "type unknown",
+                "store it in a variable first, for example `int[] values = [];`",
+            )
+        for index, item in enumerate(node.elements):
+            item_type = self.check_expression(item, expected=element)
+            if element is None:
+                element = item_type
+                if element == "VOID_TYPE":
+                    raise self.error("an array cannot hold nothing (void)", item, "no value")
+                if element == NULL_TYPE:
+                    raise self.error(
+                        "cannot tell the type of this array: its first element is `null`",
+                        item,
+                        "type unknown",
+                        "store it in a variable first, for example `Point[] points = [null];`",
+                    )
+            elif not self.compatible(element, item_type):
+                raise self.error(
+                    f"mismatched types: the elements of this array are {type_name(element)}, "
+                    f"but element {index + 1} is {a_type(item_type)}",
+                    item,
+                    f"this is {a_type(item_type)}",
+                    mismatch_help(element, item_type, item),
+                )
+        node.resolved_type = array_of(element)
+        return node.resolved_type
+
+    def check_new_array(self, node):
+        self.int_needed(node.size, "the size of an array")
+        return array_of(node.element_type)
+
+    def check_index(self, node):
+        array_type = self.check_expression(node.array)
+        if array_type == PY_TYPE:
+            return self.check_py_index(node)
+        self.array_needed(node.array, array_type, "`[...]`")
+        self.int_needed(node.index, "an array index")
+        return element_type(array_type)
+
+    def check_len(self, node):
+        where = (node.line, node.column, 3)
+        if len(node.arguments) != 1:
+            raise self.error(
+                f"`len` expects 1 argument, but {len(node.arguments)} were given",
+                node,
+                f"{len(node.arguments)} given here",
+                "call it like `len(values)`",
+            )
+        argument = node.arguments[0]
+        argument_type = self.check_expression(argument)
+        if argument_type == PY_TYPE:
+            return self.check_py_len(node)
+        if not is_array(argument_type):
+            help = "`len(values)` is the number of elements of the array `values`"
+            if argument_type == "STRING_TYPE":
+                help = ("the length of a string is `strings.len(text)`, "
+                        "after `import strings;`")
+            raise self.error(
+                f"`len` needs an array, but this is {a_type(argument_type)}",
+                argument,
+                f"this is {a_type(argument_type)}",
+                help,
+            )
+        del where
+        return "INT_TYPE"
+
+    def check_method_call(self, node, allow_void):
+        name_where = (node.line, node.column, len(node.name))
+        # `strings.upper(s)` without `import strings;`, `Point.make()`.
+        self.check_dotted_object(node.object, node.name)
+        array_type = self.check_expression(node.object)
+        if array_type == PY_TYPE:
+            return self.check_py_method(node)
+        if is_class_type(array_type):
+            return self.check_object_method(node, array_type, allow_void)
+        if array_type == NULL_TYPE:
+            raise self.error("`null` has no methods", node.object, "this is `null`")
+        if array_type == "STRING_TYPE" and isinstance(node.object, Identifier):
+            alias = node.object.name
+            help = (f"functions are called with the value as an argument, for example "
+                    f"`strings.{node.name}({alias})` after `import strings;`")
+            raise self.error(
+                f"`{alias}` is a variable, and Gexo has no `.` member access",
+                (node.object.line, node.object.column, len(alias)),
+                f"this is {a_type(array_type)}",
+                help,
+            )
+        if not is_array(array_type):
+            raise self.error(
+                f"{a_type(array_type)} has no methods; only arrays (`push`, `pop`) and "
+                "objects of a class have them",
+                node.object,
+                f"this is {a_type(array_type)}",
+            )
+        element = element_type(array_type)
+        if node.name not in array_methods:
+            suggestion = closest_name(node.name, array_methods)
+            help = f"did you mean `{suggestion}`?" if suggestion else "arrays have `push(value)` and `pop()`"
+            if node.name in ("length", "size", "len", "count"):
+                help = f"the length of an array is `len({expression_text(node.object)})`"
+            raise self.error(f"arrays have no method `{node.name}`", name_where, "unknown method", help)
+        expected_count = 1 if node.name == "push" else 0
+        if len(node.arguments) != expected_count:
+            example = "push(value)" if node.name == "push" else "pop()"
+            raise self.error(
+                f"`{node.name}` expects {expected_count} argument{'s' if expected_count != 1 else ''}, "
+                f"but {len(node.arguments)} {'was' if len(node.arguments) == 1 else 'were'} given",
+                node,
+                f"{len(node.arguments)} given here",
+                f"call it like `{expression_text(node.object)}.{example}`",
+            )
+        if node.name == "push":
+            value = node.arguments[0]
+            value_type = self.check_expression(value, expected=element)
+            if not self.compatible(element, value_type):
+                raise self.error(
+                    f"mismatched types: `{expression_text(node.object)}` holds {type_name(element)} "
+                    f"values, but this is {a_type(value_type)}",
+                    value,
+                    f"this is {a_type(value_type)}",
+                    mismatch_help(element, value_type, value),
+                )
+            if not allow_void:
+                raise self.error(
+                    "`push` gives nothing (void), so it cannot be used as a value",
+                    node,
+                    "this call has no value",
+                    f"call it as a statement on its own line: `{expression_text(node)};`",
+                )
+            return "VOID_TYPE"
+        return element
+
+    def check_index_assignment(self, node):
+        element = self.check_index(node.target)
+        target_text = expression_text(node.target)
+        self.py_no_update(node.target)
+        value_type = self.py_fit(node, "value", element if node.operator == "EQUALS" else None)
+        symbol = symbols.get(node.operator, node.operator)
+        if node.operator == "EQUALS":
+            if not self.compatible(element, value_type):
+                raise self.error(
+                    f"mismatched types: cannot assign {a_type(value_type)} to `{target_text}`, "
+                    f"which is {a_type(element)}",
+                    node.value,
+                    f"this is {a_type(value_type)}",
+                    mismatch_help(element, value_type, node.value, f"{target_text} = "),
+                )
+            return
+        if node.operator == "PLUS_EQUALS" and element == "STRING_TYPE" and value_type in ("STRING_TYPE", "CHAR_TYPE"):
+            return
+        if element not in numeric_types:
+            raise self.error(
+                f"`{symbol}` only works on numbers, but `{target_text}` is {a_type(element)}",
+                getattr(node, "operator_position", location(node)),
+                f"`{target_text}` is {a_type(element)}",
+                "`+=` also joins strings; `-=`, `*=` and `/=` need an int or a float",
+            )
+        if value_type != element:
+            raise self.error(
+                f"mismatched types: `{target_text}` is {a_type(element)}, but this is {a_type(value_type)}",
+                node.value,
+                f"this is {a_type(value_type)}",
+                mismatch_help(element, value_type, node.value, f"{target_text} {symbol} "),
+            )
+
+    def check_index_increment(self, node):
+        element = self.check_index(node.target)
+        if element not in numeric_types:
+            symbol = symbols.get(node.operator, node.operator)
+            target_text = expression_text(node.target)
+            raise self.error(
+                f"`{symbol}` only works on int and float, but `{target_text}` is {a_type(element)}",
+                node,
+                f"`{target_text}` is {a_type(element)}",
+            )
+
+    def check_for_each(self, node):
+        iterable_type = self.check_expression(node.iterable)
+        if iterable_type == PY_TYPE:
+            return self.check_py_for_each(node)
+        self.array_needed(node.iterable, iterable_type, "a for-each loop")
+        element = element_type(iterable_type)
+        where = self.name_position(node)
+        if node.type != element:
+            raise self.error(
+                f"mismatched types: `{expression_text(node.iterable)}` holds {type_name(element)} "
+                f"values, but `{node.name}` is declared as {type_name(node.type)}",
+                where,
+                f"declared as {type_name(node.type)}",
+                f"write `for ({type_name(element)} {node.name} : {expression_text(node.iterable)})`",
+            )
+        for scope in self.scopes:
+            if node.name in scope:
+                raise self.error(
+                    f"variable `{node.name}` is already declared",
+                    where,
+                    "declared again here",
+                    "pick another name for the loop variable",
+                )
+        self.scopes.append({node.name: node.type})
+        self.scope_positions.append({node.name: where + ("the loop variable",)})
+        self.loop_depth += 1
+        self.check_block(node.body)
+        self.loop_depth -= 1
+        self.scopes.pop()
+        self.scope_positions.pop()
+
     def check_binary(self, node, left_type, right_type):
+        py_result = self.check_py_binary(node, left_type, right_type)
+        if py_result is not None:
+            return py_result
         symbol = symbols.get(node.operator, node.operator)
         label = f"{type_name(left_type)} {symbol} {type_name(right_type)}"
         left_text = expression_text(node.left)
         right_text = expression_text(node.right)
 
         if node.operator in math_operators:
-            if (
-                node.operator == "PLUS"
-                and left_type == "STRING_TYPE"
-                and right_type == "STRING_TYPE"
+            if node.operator == "PLUS" and (
+                (left_type == "STRING_TYPE" and right_type in ("STRING_TYPE", "CHAR_TYPE"))
+                or (left_type == "CHAR_TYPE" and right_type == "STRING_TYPE")
             ):
                 return "STRING_TYPE"
             if left_type in numeric_types and right_type in numeric_types:
                 if left_type == "FLOAT_TYPE" or right_type == "FLOAT_TYPE":
                     return "FLOAT_TYPE"
                 return "INT_TYPE"
-            if node.operator == "PLUS" and "STRING_TYPE" in (left_type, right_type):
+            if "CHAR_TYPE" in (left_type, right_type):
+                if left_type == right_type == "CHAR_TYPE" and node.operator == "PLUS":
+                    help = (
+                        f'to join two chars into a string, start with a string: '
+                        f'`"" + {left_text} + {right_text}`'
+                    )
+                elif left_type == "CHAR_TYPE" and right_type == "INT_TYPE":
+                    help = (
+                        f"a char is not a number; to move to another character, write "
+                        f"`char(int({left_text}) {symbol} {right_text})`"
+                    )
+                else:
+                    help = (
+                        "a char is not a number; use `int(c)` for its code "
+                        "(`+` joins a char to a string)"
+                    )
+            elif node.operator == "PLUS" and "STRING_TYPE" in (left_type, right_type):
                 help = (
                     "Gexo does not turn other values into strings automatically; "
                     f"print the parts one after another: `print({left_text}); "
@@ -615,7 +1690,12 @@ class SemanticAnalyzer:
         if node.operator in ordering_operators:
             if left_type in numeric_types and right_type in numeric_types:
                 return "BOOL_TYPE"
-            help = f"`{symbol}` compares numbers only"
+            if left_type == right_type == "CHAR_TYPE":
+                return "BOOL_TYPE"
+            help = f"`{symbol}` compares numbers and chars only"
+            if {left_type, right_type} == {"INT_TYPE", "CHAR_TYPE"}:
+                char_text = left_text if left_type == "CHAR_TYPE" else right_text
+                help += f"; to compare a char's code with a number, use `int({char_text})`"
             if left_type == right_type:
                 help += "; to check if two values are equal, use `==`"
             raise self.error(
@@ -626,9 +1706,12 @@ class SemanticAnalyzer:
             )
 
         if node.operator in equality_operators:
+            if C_PTR_TYPE in (left_type, right_type):
+                left_type = self.c_null(node.left, right_type) or left_type
+                right_type = self.c_null(node.right, left_type) or right_type
             if left_type == right_type or (
                 left_type in numeric_types and right_type in numeric_types
-            ):
+            ) or self.compatible(left_type, right_type) or self.compatible(right_type, left_type):
                 return "BOOL_TYPE"
             help = mismatch_help(left_type, right_type, node.right)
             if help is None or "for example" in help:
@@ -681,8 +1764,8 @@ class SemanticAnalyzer:
 
     def check_declaration(self, node):
         if node.value is not None:
-            value_type = self.check_expression(node.value)
-            if value_type != node.type:
+            value_type = self.py_fit(node, "value", node.type)
+            if not self.compatible(node.type, value_type):
                 raise self.error(
                     f"mismatched types: `{node.name}` is declared as "
                     f"{type_name(node.type)}, but the value is {a_type(value_type)}",
@@ -699,6 +1782,11 @@ class SemanticAnalyzer:
         if node.is_global or not self.scopes:
             visible_scopes = [self.global_variables]
             visible_positions = [self.global_positions]
+            key = self.global_key(node.name)
+            if key != node.name and getattr(node, "resolved_name", None) != node.name:
+                node.local_name = node.name
+                node.name = key
+                node.resolved_name = key
         else:
             visible_scopes = self.scopes
             visible_positions = self.scope_positions
@@ -727,8 +1815,23 @@ class SemanticAnalyzer:
                     notes,
                 )
         visible_scopes[-1][node.name] = node.type
+        # The fifth item says whether the variable is a constant.
         visible_positions[-1][node.name] = self.name_position(node) + (
             "first declared here",
+            getattr(node, "is_const", False),
+        )
+
+    def check_not_const(self, name, where, what):
+        """Stops a change to a constant. `what` says how it is changed."""
+        declared = self.declared_at(name)
+        if declared is None or len(declared) < 5 or not declared[4]:
+            return
+        raise self.error(
+            f"cannot {what} `{name}`, because it is a constant",
+            where,
+            "a constant cannot change",
+            f"if `{name}` needs to change, declare it without `const`",
+            [Note(f"`{name}` is declared as a constant here", *declared[:3])],
         )
 
     def check_assignment(self, node):
@@ -739,17 +1842,28 @@ class SemanticAnalyzer:
             name_where,
             node.value if node.operator == "EQUALS" else None,
         )
-        value_type = self.check_expression(node.value)
         symbol = symbols.get(node.operator, node.operator)
-        declared = self.declared_at(node.name)
+        is_field = getattr(node, "field_of", None) is not None
+        if is_field:
+            pass  # a field of `this`: never a constant
+        elif node.operator == "EQUALS":
+            self.check_not_const(node.name, name_where, "assign to")
+        else:
+            self.check_not_const(node.name, name_where, f"use `{symbol}` on")
+        value_type = self.py_fit(node, "value", var_type if node.operator == "EQUALS" else None)
+        declared = None if is_field else self.declared_at(node.name)
         notes = []
+        if is_field:
+            field = self.classes[node.field_of]["field_nodes"][node.name]
+            notes = [Note(f"`{node.name}` is a field, declared as {self.class_text(var_type)} here",
+                          *self.name_position(field))]
         if declared is not None:
             notes = [Note(
                 f"`{node.name}` is declared as {type_name(var_type)} here", *declared[:3]
             )]
 
         if node.operator == "EQUALS":
-            if value_type != var_type:
+            if not self.compatible(var_type, value_type):
                 raise self.error(
                     f"mismatched types: cannot assign {a_type(value_type)} to "
                     f"`{node.name}`, which is {a_type(var_type)}",
@@ -766,7 +1880,7 @@ class SemanticAnalyzer:
             )
 
         if node.operator == "PLUS_EQUALS" and var_type == "STRING_TYPE":
-            if value_type == "STRING_TYPE":
+            if value_type in ("STRING_TYPE", "CHAR_TYPE"):
                 return
             raise self.error(
                 f"mismatched types: `+=` on the string `{node.name}` needs a string, "
@@ -803,6 +1917,10 @@ class SemanticAnalyzer:
             )
 
     def check_function_def(self, node):
+        if getattr(node, "builtin", False):
+            return  # provided by the GVM: only its signature is declared
+        if getattr(node, "extern", None) is not None:
+            return self.check_extern_def(node)  # a C function
         if self.current_function_return_type is not None:
             outer = self.function_nodes.get(self.current_function)
             notes = []
@@ -881,6 +1999,16 @@ class SemanticAnalyzer:
                 "`return` can only be used inside a function body",
             )
         name = self.current_function
+        definition = self.function_nodes.get(name)
+        if getattr(definition, "is_constructor", False) and node.value is not None:
+            raise self.error(
+                "a constructor cannot return a value",
+                node.value,
+                "remove this value",
+                "a constructor only sets up the new object; write `return;` to leave it early",
+            )
+        if getattr(definition, "member_name", None) is not None:
+            name = self.local_class_name(self.current_class) + "." + definition.member_name
         if self.current_function_return_type == "VOID_TYPE":
             if node.value is not None:
                 try:
@@ -899,7 +2027,7 @@ class SemanticAnalyzer:
                     node.value,
                     "remove this value",
                     help,
-                    self.signature_note(name),
+                    self.signature_note(self.current_function),
                 )
             return
         expected = self.current_function_return_type
@@ -910,17 +2038,17 @@ class SemanticAnalyzer:
                 "no value",
                 f"write `return {sample_values.get(expected, '...')};` "
                 "(with the value you want to return)",
-                self.signature_note(name),
+                self.signature_note(self.current_function),
             )
-        value_type = self.check_expression(node.value)
-        if value_type != expected:
+        value_type = self.py_fit(node, "value", expected)
+        if not self.compatible(expected, value_type):
             raise self.error(
                 f"mismatched types: `{name}` returns {a_type(expected)}, but this is "
                 f"{a_type(value_type)}",
                 node.value,
                 f"this is {a_type(value_type)}",
                 mismatch_help(expected, value_type, node.value, "return "),
-                self.signature_note(name, f"the return type is set here"),
+                self.signature_note(self.current_function, "the return type is set here"),
             )
 
     def check_statement(self, node):
@@ -936,6 +2064,12 @@ class SemanticAnalyzer:
             var_type = self.lookup_variable(
                 node.name, node, (node.line, node.column, len(node.name))
             )
+            if getattr(node, "field_of", None) is None:
+                self.check_not_const(
+                    node.name,
+                    (node.line, node.column, len(node.name)),
+                    f"use `{symbols.get(node.operator, node.operator)}` on",
+                )
             if var_type not in numeric_types:
                 symbol = symbols.get(node.operator, node.operator)
                 raise self.error(
@@ -949,11 +2083,47 @@ class SemanticAnalyzer:
 
         if isinstance(node, Print):
             if node.value is not None:
-                self.check_expression(node.value)
+                if self.check_expression(node.value) == C_PTR_TYPE:
+                    raise self.error(
+                        "a `c.ptr` cannot be printed", node.value, "this is a C pointer",
+                        "check whether it is set with `== null` or `!= null`",
+                    )
             return
 
         if isinstance(node, FunctionCall):
             self.check_expression(node, allow_void=True)
+            return
+
+        if isinstance(node, IndexAssignment):
+            self.check_index_assignment(node)
+            return
+
+        if isinstance(node, IndexIncrement):
+            self.check_index_increment(node)
+            return
+
+        if isinstance(node, FieldAssignment):
+            self.check_field_assignment(node)
+            return
+
+        if isinstance(node, FieldIncrement):
+            self.check_field_increment(node)
+            return
+
+        if isinstance(node, NewObject):
+            self.check_expression(node)
+            return
+
+        if isinstance(node, ClassDef):
+            self.check_class(node)
+            return
+
+        if isinstance(node, MethodCall):
+            self.check_expression(node, allow_void=True)
+            return
+
+        if isinstance(node, ForEach):
+            self.check_for_each(node)
             return
 
         if isinstance(node, If):

@@ -12,6 +12,8 @@ dictionary = {
     "int": "INT_TYPE",
     "float": "FLOAT_TYPE",
     "bool": "BOOL_TYPE",
+    "char": "CHAR_TYPE",
+    "const": "CONST",
     "if": "IF",
     "else": "ELSE",
     "true": "TRUE",
@@ -23,7 +25,32 @@ dictionary = {
     "return": "RETURN",
     "break": "BREAK",
     "continue": "CONTINUE",
+    "new": "NEW",
+    "class": "CLASS",
+    "this": "THIS",
+    "null": "NULL",
 }
+
+# The escapes a char literal knows, and the character each one stands for.
+char_escapes = {
+    "n": "\n",
+    "t": "\t",
+    "r": "\r",
+    "0": "\0",
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+}
+
+
+def char_source(value):
+    """How a char is written in Gexo source, for messages: `'a'`, `'\\n'`."""
+    for letter, char in char_escapes.items():
+        if value == char and letter != '"':
+            return f"'\\{letter}'"
+    return f"'{value}'"
+
+
 operators = {
     "+": "PLUS",
     "-": "MINUS",
@@ -82,7 +109,6 @@ unknown_character_help = {
     "&": "for \"and\" write `&&`",
     "|": "for \"or\" write `||`",
     "#": "comments start with `//` (or `/* ... */` for several lines)",
-    "'": 'strings use double quotes, like `"text"`',
     ":": "Gexo starts blocks with `{` and ends them with `}`, not with `:`",
     "^": "Gexo has no `^` operator; multiply instead, for example `x * x`",
     "?": "Gexo has no `? :` operator; use `if (...) { ... } else { ... }`",
@@ -94,12 +120,6 @@ unknown_character_help = {
 def _unknown_character(source, i, line, column):
     char = source[i]
     help = unknown_character_help.get(char)
-    if char == "'":
-        end = source.find("'", i + 1)
-        newline = source.find("\n", i + 1)
-        if end != -1 and (newline == -1 or end < newline):
-            inner = source[i + 1 : end]
-            help = f'strings use double quotes: write `"{inner}"`'
     if char == ":":
         line_start = source.rfind("\n", 0, i) + 1
         words = source[line_start:i].split()
@@ -120,6 +140,76 @@ def _unknown_character(source, i, line, column):
         "Gexo does not know this character",
         help,
     )
+
+
+def _char_literal(source, i, line, column):
+    """Reads a char literal such as `'a'` or `'\\n'` that starts at `i`.
+    Returns the token and the position and column after it."""
+    start = i
+    end = i + 1
+    # The text up to the closing `'` on this line (for messages).
+    while end < len(source) and source[end] not in "'\n":
+        end += 2 if source[end] == "\\" and end + 1 < len(source) and source[end + 1] != "\n" else 1
+    closed = end < len(source) and source[end] == "'"
+    inner = source[i + 1 : end]
+    if not closed:
+        raise syntax_error(
+            "unterminated char literal",
+            line,
+            column,
+            len(inner) + 1,
+            "this `'` is never closed",
+            "a char is one character between single quotes, like `'a'`; "
+            'for text, use double quotes, like `"text"`',
+        )
+    length = len(inner) + 2
+    if inner.startswith("\\"):
+        letter = inner[1:]
+        if letter not in char_escapes:
+            known = ", ".join(f"`\\{e}`" for e in char_escapes)
+            raise syntax_error(
+                f"unknown escape `{inner}` in a char literal",
+                line,
+                column + 1,
+                len(inner),
+                "not a known escape",
+                f"the escapes are {known}",
+            )
+        value = char_escapes[letter]
+    elif inner == "":
+        raise syntax_error(
+            "empty char literal",
+            line,
+            column,
+            2,
+            "a char needs exactly one character",
+            "write a character between the quotes, like `'a'` (or `' '` for a space)",
+        )
+    elif len(inner) > 1:
+        raise syntax_error(
+            "a char literal holds only one character",
+            line,
+            column,
+            length,
+            f"this has {len(inner)} characters",
+            f'for text, use double quotes: write `"{inner}"`',
+        )
+    else:
+        value = inner
+    return Token("CHAR", value, line, column, length), start + length, column + length
+
+
+def _in_for_header(source, i):
+    """True if the `:` at `i` is inside `for (` on the same line."""
+    line_start = source.rfind("\n", 0, i) + 1
+    before = source[line_start:i]
+    start = before.find("for")
+    while start != -1:
+        rest = before[start + 3:].lstrip()
+        if (start == 0 or not (before[start - 1].isalnum() or before[start - 1] == "_")) and rest.startswith("("):
+            return True
+        start = before.find("for", start + 1)
+    return False
 
 
 def lex(source):
@@ -229,6 +319,12 @@ def lex(source):
                     "add `*/` where the comment should end",
                 )
 
+        elif source[i] == ":" and _in_for_header(source, i):
+            # `for (int x : xs)`; anywhere else `:` is an error (below).
+            tokens.append(Token("COLON", ":", line, column))
+            i += 1
+            column += 1
+
         elif source[i] in punctuation:
             tokens.append(Token(punctuation[source[i]], source[i], line, column))
             i += 1
@@ -289,6 +385,10 @@ def lex(source):
                 )
 
             tokens.append(Token("STRING", word, start_line, start_column, len(word) + 2))
+
+        elif source[i] == "'":
+            token, i, column = _char_literal(source, i, line, column)
+            tokens.append(token)
 
         elif source[i] == "\n":
             line += 1
