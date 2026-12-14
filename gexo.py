@@ -15,11 +15,13 @@ class GVMError(Exception):
     pass
 
 
-def compile_source(source):
+def compile_source(source, path=None):
+    # `path`: the file the source comes from; `import utils;` finds
+    # utils.gx next to it (see compiler/modules.py).
     lexer_output = lex(source)
     parser = Parser(lexer_output)
     program = parser.parse_program()
-    analyzer = SemanticAnalyzer()
+    analyzer = SemanticAnalyzer(path)
     analyzer.analyze(program)
     generator = CodeGenerator()
     bytecode = generator.generate(program)
@@ -29,20 +31,20 @@ def compile_source(source):
 def check_file(gx_file):
     with open(gx_file, "r") as f:
         source = f.read()
-    _, analyzer, _ = compile_source(source)
+    _, analyzer, _ = compile_source(source, gx_file)
     print("Semantic check passed")
     print(f"functions: {analyzer.functions}")
     print(f"global variables: {analyzer.global_variables}")
 
 
 BYTECODE_FORMAT = "gxb"
-BYTECODE_VERSION = 5
+BYTECODE_VERSION = 7
 
 
 def build_file(gx_file):
     with open(gx_file, "r") as f:
         source = f.read()
-    _, _, bytecode = compile_source(source)
+    _, _, bytecode = compile_source(source, gx_file)
     gxb_file = os.path.splitext(gx_file)[0] + ".gxb"
     with open(gxb_file, "w") as f:
         json.dump(bytecode_document(bytecode, gx_file), f, indent=1)
@@ -54,7 +56,7 @@ def build_native_file(gx_file):
     # and links it with the system's C linker.
     with open(gx_file, "r") as f:
         source = f.read()
-    _, _, bytecode = compile_source(source)
+    _, _, bytecode = compile_source(source, gx_file)
     exe = os.path.splitext(gx_file)[0] + (".exe" if os.name == "nt" else "")
     if os.path.abspath(exe) == os.path.abspath(gx_file):
         print(f"GEXO: '{gx_file}' has no .gx extension, so the executable would replace it")
@@ -75,8 +77,20 @@ def bytecode_document(bytecode, source=None):
         "version": BYTECODE_VERSION,
         "functions": bytecode,
     }
+    classes = getattr(bytecode, "classes", None)
+    if classes:
+        # The classes and their fields (compiler/codegen_objects.py).
+        document["classes"] = classes
+    c_functions = getattr(bytecode, "c_functions", None)
+    if c_functions:
+        # The C functions the program calls (compiler/c_imports.py).
+        document["c_functions"] = c_functions
     if source is not None:
         document["source"] = source
+    python = getattr(bytecode, "python", None)
+    if python:
+        # The Python that compiled the program (compiler/py_imports.py).
+        document["python"] = python
     return document
 
 
@@ -137,9 +151,21 @@ def run_file(file):
     else:
         with open(file, "r") as f:
             source = f.read()
-        _, _, bytecode = compile_source(source)
-        result = subprocess.run([gvm, "--json-errors", "-"], stderr=subprocess.PIPE, text=True,
-                                input=json.dumps(bytecode_document(bytecode, file)))
+        _, _, bytecode = compile_source(source, file)
+        # The bytecode goes through a temporary file, so the program's
+        # standard input stays free for `io.read_line()`.
+        import tempfile
+
+        handle, gxb = tempfile.mkstemp(suffix=".gxb", prefix="gexo-run-")
+        try:
+            with os.fdopen(handle, "w") as f:
+                json.dump(bytecode_document(bytecode, file), f)
+            result = subprocess.run([gvm, "--json-errors", gxb], stderr=subprocess.PIPE, text=True)
+        finally:
+            try:
+                os.unlink(gxb)
+            except OSError:
+                pass
     error = None
     for line in result.stderr.splitlines(keepends=True):
         try:
@@ -154,7 +180,7 @@ def run_file(file):
         from compiler.diagnostics import format_runtime_error
 
         source_path = None
-        if file.endswith(".gxb") and error.get("file"):
+        if file.endswith(".gxb") and error.get("file") and not error["file"].startswith("<std>/"):
             # A .gxb names its source as it was given when it was built.
             near = os.path.join(os.path.dirname(file), os.path.basename(error["file"]))
             source_path = error["file"] if os.path.exists(error["file"]) else near
@@ -181,7 +207,7 @@ def main(argv):
 
     command = argv[1]
     if command in ("help", "-h", "--help", "version", "--version", "update", "upgrade",
-                   "get", "coffee", "--origin"):
+                   "get", "coffee", "--origin", "pip"):
         gexo_tools = _load_tools()
         if command in ("help", "-h", "--help"):
             gexo_tools.print_help()
@@ -189,6 +215,8 @@ def main(argv):
             gexo_tools.print_version()
         elif command == "get":
             sys.exit(gexo_tools.run_get(argv[2:]))
+        elif command == "pip":
+            sys.exit(gexo_tools.run_pip(argv[2:]))
         elif command == "coffee":
             gexo_tools.print_coffee()
         elif command == "--origin":
@@ -225,7 +253,7 @@ def main(argv):
     except (SyntaxError, SemanticError) as error:
         from compiler.diagnostics import format_error
 
-        print(format_error(error, gx_file))
+        print(format_error(error, getattr(error, "path", None) or gx_file))
         sys.exit(1)
     except GVMError as error:
         print(f"Runtime error: {error}")

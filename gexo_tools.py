@@ -30,6 +30,8 @@ Commands:
   update --newest      ... to the newest code on GitHub, even unpublished
   get <version>        switch to exactly that version, e.g. gexo get 0.0.15
   get --list           show all versions you can get
+  pip install <pkg>    install a Python package for `import py.<module>;`
+                       (runs pip of the Python that runs gexo)
   version              show version, channel, commit and install folder
   help                 show this help
 
@@ -142,6 +144,94 @@ def newest_tag(root, lowest_channel):
     return (best[-1] if best else None), None
 
 
+
+# ------------------------------------------------- prebuilt GVM from Releases
+
+def gvm_target():
+    """The Rust target name of this computer, as used in the Release files."""
+    import platform
+    machine = platform.machine().lower()
+    arch = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "aarch64",
+            "aarch64": "aarch64"}.get(machine)
+    system = {"linux": "unknown-linux-gnu", "darwin": "apple-darwin",
+              "windows": "pc-windows-msvc"}.get(platform.system().lower())
+    if arch is None or system is None:
+        return None
+    return f"{arch}-{system}"
+
+
+def _github_repo(root):
+    url = _git_out(root, "remote", "get-url", "origin") or ""
+    m = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    return f"{m.group(1)}/{m.group(2)}" if m else None
+
+
+def download_gvm(root=ROOT, quiet=False):
+    """Download the prebuilt GVM for the tag this folder is on.
+
+    Only when HEAD is exactly a release tag, so the binary matches the source.
+    Returns True when gvm/target/release/gvm[.exe] is in place and starts."""
+    import hashlib
+    import io
+    import tarfile
+    import urllib.request
+    import zipfile
+
+    def say(msg):
+        if not quiet:
+            print(msg)
+
+    tag = _git_out(root, "describe", "--tags", "--exact-match", "HEAD")
+    repo = _github_repo(root)
+    target = gvm_target()
+    if not tag or not parse_version(tag) or not repo or not target:
+        return False
+    windows = target.endswith("windows-msvc")
+    name = f"gvm-{tag}-{target}" + (".zip" if windows else ".tar.gz")
+    base = os.environ.get("GEXO_RELEASE_URL",  # tests use a local server
+                          f"https://github.com/{repo}/releases/download") + f"/{tag}/"
+    try:
+        say(f"Downloading the prebuilt GVM for {target}...")
+        with urllib.request.urlopen(base + name, timeout=60) as r:
+            data = r.read()
+        with urllib.request.urlopen(base + "SHA256SUMS", timeout=60) as r:
+            sums = r.read().decode()
+    except Exception:
+        say("No prebuilt GVM for this version and computer, building it instead.")
+        return False
+    want = next((line.split()[0] for line in sums.splitlines()
+                 if line.strip().endswith(name)), None)
+    if want != hashlib.sha256(data).hexdigest():
+        say("The downloaded GVM did not match its checksum, building it instead.")
+        return False
+    exe = "gvm.exe" if windows else "gvm"
+    out_dir = os.path.join(root, "gvm", "target", "release")
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, exe)
+    try:
+        if windows:
+            blob = zipfile.ZipFile(io.BytesIO(data)).read(exe)
+        else:
+            with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                blob = tar.extractfile(exe).read()
+    except Exception:
+        say("The downloaded GVM could not be unpacked, building it instead.")
+        return False
+    tmp = path + ".download"
+    with open(tmp, "wb") as f:
+        f.write(blob)
+    os.chmod(tmp, 0o755)
+    try:
+        subprocess.run([tmp], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        os.remove(tmp)
+        say("The downloaded GVM does not run on this computer, building it instead.")
+        return False
+    os.replace(tmp, path)
+    say("Installed the prebuilt GVM.")
+    return True
+
+
 # ---------------------------------------------------------------------- update
 
 def _find_cargo():
@@ -157,6 +247,8 @@ def _find_cargo():
 
 def _rebuild(root):
     if os.environ.get("GEXO_SKIP_BUILD") == "1":  # tests only
+        return True
+    if download_gvm(root):
         return True
     cargo = _find_cargo()
     if cargo is None:
@@ -365,6 +457,21 @@ name, Gexo, its own website, and a JIT that turns programs into machine code.
 
 It is still small and still growing, made by one person who wanted to know
 how programming languages really work."""
+
+
+def run_pip(args):
+    """`gexo pip install numpy`: pip of the Python that runs Gexo, which is
+    the Python that `import py.numpy;` uses. Returns the exit code."""
+    if not args:
+        print("Usage: gexo pip install <package>     for example: gexo pip install numpy")
+        print("       (any pip command works: gexo pip list, gexo pip uninstall numpy)")
+        return 1
+    command = [sys.executable, "-m", "pip"] + list(args)
+    try:
+        return subprocess.run(command).returncode
+    except OSError as error:
+        print(f"GEXO: cannot run pip of {sys.executable}: {error}")
+        return 1
 
 
 def print_coffee():
