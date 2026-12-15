@@ -139,15 +139,23 @@ Other syntax messages with a suggested fix:
 | ``Gexo writes `and` as `&&` `` | also `or` → `\|\|`, `not` → `!` |
 | ``Gexo writes `elif` as `else if` `` | Python habit |
 | ``Gexo has no `def` keyword`` | functions start with their return type |
-| ``Gexo has no `var`; a variable is declared with its type`` | also `let`, `const`, `auto` |
+| ``Gexo has no `var`; a variable is declared with its type`` | also `let`, `auto` |
 | ``Gexo has no type `double` `` | use `float` (also `String` → `string`, `boolean` → `bool`, ...) |
 | ``parameter `a` needs a type`` | `int add(a, b)` |
 | ``unexpected character ':'`` | Python-style `if x:` / `for i in ...:` |
-| ``unexpected character "'"`` | strings use double quotes |
+| ``a char literal holds only one character`` | `'text'` in single quotes; strings use double quotes |
+| ``empty char literal`` / ``unknown escape `\q` in a char literal`` | `''`, or a backslash escape that does not exist |
+| ``the constant `MAX` needs a value`` | `const int MAX;` without `= ...` |
 | ``Gexo has no `===` operator`` | write `==` |
 | ``` `else` without a matching `if` ``` | `else` not right after an `if` block |
 | ``Gexo writes `++` after the name`` | `++i` → `i++` |
 | ``expected `;` after `break`, found ...`` | `break` and `continue` take no value |
+| ``classes cannot extend other classes yet`` | `extends` / `implements` (no inheritance yet) |
+| ``a class can only be declared at the top level of a file`` | `class` inside a function or another class |
+| ``the method `foo` needs a return type`` | a method written without `void` / `int` / ... |
+| ``the class `A` already has a constructor`` | a second constructor (no overloading) |
+| ``Gexo has no `public` `` | access modifiers (`public`, `private`, `static`, ...) do not exist |
+| ``` `this` cannot be changed``` | `this = ...;` |
 
 ## Semantic errors
 
@@ -278,6 +286,29 @@ Common semantic errors:
 | ``` `f` returns nothing (void), so it cannot be used as a value ``` | using a `void` call in an expression |
 | ``functions cannot be defined inside other functions`` | function inside function |
 | ``` `break` outside of a loop``` | `break` or `continue` not inside a `while` or `for` of the same function |
+| ``cannot assign to `MAX`, because it is a constant`` | changing a `const` (also ``cannot use `+=` on `MAX` ``, `++`, `--`); a note shows the declaration |
+| ``cannot convert a float to an int with `int(...)` `` | a conversion that does not exist; only `int(char)` and `char(int)` do |
+| ``the class `P` has no field `y` `` (or ``no method``) | a typo in a field or method name (help: the closest name, or the list) |
+| ``unknown type `Q` `` | a class name that is not declared (help: `class Q { ... }`) |
+| ``the constructor of `P` expects 1 argument, but 0 were given`` | `new P(...)` with the wrong arguments (also ``` `new E(...)` takes no arguments``` without a constructor) |
+| ``` `P` is a class, not an object``` | `P.x` or `P.f()`: there are no static members, make an object with `new P(...)` |
+| ``` `P` is a class, not a function``` | `P(1)` without `new` |
+| ``` `this` can only be used inside a method or a constructor``` | `this` in a function or at the top level |
+| ``a constructor cannot return a value`` | `return x;` in a constructor (`return;` is fine) |
+| ``the class `A` already has a field `x` `` | two fields with one name (also a field and a method, two methods) |
+| ``mismatched types: ... but the value is `null` `` | `null` where an `int`, `string`, array, ... is expected: only class types can be `null` |
+| ``arrays have no field `length` `` | `xs.length` (help: `len(xs)`) |
+| ``cannot find the Python module `numpy` `` | `import py.numpy;` but the package is not installed (help: `gexo pip install numpy`) |
+| ``` `*` does not work on py values``` | math or `+` on a Python value (help: `float(p)`, `int(p)` or `string(p)` first) |
+| ``Gexo cannot assign to a part of a py value yet`` | `p[k] = v` or `p.name = v` on a Python value (help: `p.__setitem__(k, v)`) |
+| ``Python imports are not available in the playground`` | `import py.x;` in the browser playground |
+| ``cannot find the C library `sqlite3` `` | `import c.sqlite3;` or `extern "sqlite3" ...` where the library is not installed (help: the install command for your system, notes: the others) |
+| ``found the C library `x`, but not its header `x.h` `` | the library is there but its development files are not (help: the install command) |
+| ``Gexo cannot call the C function `printf`: ...`` | a variadic function, a struct by value, `long double` or more than 8 parameters (note: the C declaration) |
+| ``unsupported C type: `long double` `` | a type Gexo cannot pass in an `extern` declaration |
+| ``the C library `m` has no function `coss` `` | an `extern` function the library does not have |
+| ``a `c.ptr` cannot be printed`` | `println(p)` with a C pointer (help: compare it with `null`) |
+| ``C libraries are not available in the playground`` | `import c.NAME;` or `extern` in the playground |
 
 ## Runtime errors
 
@@ -310,6 +341,20 @@ The runtime errors:
 | `division by zero` | `/` or `%` with a zero right side (the underline shows it) | check that the right side is not 0 |
 | `integer overflow` | an int result past 9223372036854775807 or -9223372036854775808, or an int literal that is too big | use a float for bigger numbers |
 | `maximum call depth exceeded` | more than 1000 calls running at once, usually endless recursion | check the stop condition of the function |
+| `invalid character code` | `char(n)` where `n` is not a Unicode code point (below 0, above 1114111, or 55296 to 57343) | use a code in that range |
+| `index 3 is out of bounds for length 3` | `xs[i]` with `i` below 0 or not below `len(xs)` | the valid indexes are 0 to `len(xs) - 1` |
+| `pop() on an empty array` | `xs.pop()` when `xs` has no elements | check `len(xs) > 0` first |
+| `negative array size -2` | `new int[n]` with `n` below 0 | the size must be 0 or more |
+| `array size N is too big (at most 268435456)` | `new int[n]` or `push` past 2^28 elements | |
+| `null object` | a field or method of `null` (`p.x` or `p.f()` when `p` is `null`; the underline shows the null value) | set it to an object first, or check `!= null` |
+| `Python error: ValueError: math domain error` | a Python call raised an exception (Python's type and message), or `int(p)`, `float(p)`, ... could not convert | see [Python imports](python-imports.md) |
+| `Python is not available: cannot load the Python library ...` | the Python that built the program cannot be loaded (moved, uninstalled, another computer) | install that Python, or set `GEXO_PYTHON_LIB` to a libpython |
+| ``5000000000 does not fit in the C type `int` `` | an int argument too big or too small for the C parameter | check the value before the call |
+| ``the C function returned the `unsigned long long` N, which is too big for an int`` | an unsigned 64-bit C result above 9223372036854775807 | |
+| `a string passed to a C function cannot contain the character '\0'` | C would see only the text before it | |
+| ``cannot load the C library `x` (tried ...)`` | the library is missing on the computer that runs the program | install the library |
+| ``the C library `x` has no function `f` `` | the installed library is older or newer than the one the program was built with | |
+| `c.unbox got a null pointer` (also `c.string_at`) | the pointer is `null` | check `!= null` first |
 
 Without `gexo` (running a `.gxb` file with `gvm`, or an executable from `gexo build --native`), or when the source file is gone, the error is one line with its place: `Runtime error: division by zero at prog.gx:3:14`.
 

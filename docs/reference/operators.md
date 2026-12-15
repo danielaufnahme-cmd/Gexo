@@ -110,7 +110,7 @@ println(5 - -2);
 
 ## String join
 
-`+` joins two strings. Both sides must be strings. A number is not converted automatically.
+`+` joins two strings, or a string and a [`char`](types-and-values.md#char) (on either side). A number is not converted automatically.
 
 ```java
 println("Ge" + "xo");
@@ -136,7 +136,7 @@ help: Gexo does not turn other values into strings automatically; print the part
 
 ## Comparison
 
-`<`, `>`, `<=`, `>=` compare numbers and give a `bool`. `==` and `!=` work on two values of the same kind: numbers, strings or bools.
+`<`, `>`, `<=`, `>=` compare numbers, or two chars (by their code), and give a `bool`. `==` and `!=` work on two values of the same kind: numbers, strings, bools or chars.
 
 ```java
 println(3 < 5);
@@ -167,7 +167,7 @@ error: cannot compare a string and a string with `<`
 1 | println("a" < "b");
   |         ^^^^^^^^^ string < string
   |
-help: `<` compares numbers only; to check if two values are equal, use `==`
+help: `<` compares numbers and chars only; to check if two values are equal, use `==`
 ```
 
 ## Logical

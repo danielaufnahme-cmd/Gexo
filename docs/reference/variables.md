@@ -11,6 +11,7 @@ int age = 14;
 float height = 1.80;
 string name = "Daniel";
 bool active = true;
+char grade = 'A';
 println(name);
 println(age);
 ```
@@ -20,7 +21,7 @@ Daniel
 14
 ```
 
-A declaration without a value gives the variable the default for its type (`0`, `0.0`, `""`, `false`):
+A declaration without a value gives the variable the default for its type (`0`, `0.0`, `""`, `false`, and for a `char` the character with code 0):
 
 ```java
 int count;
@@ -162,6 +163,65 @@ error: `++` only works on int and float, but `b` is a bool
   | ^^^ `b` is a bool
 ```
 
+## Constants
+
+`const` before the type makes a constant: a variable whose value never changes. It must get its value where it is declared.
+
+```java
+const int MAX_LIVES = 3;
+const string GREETING = "Hello";
+println(GREETING);
+println(MAX_LIVES * 2);
+```
+
+```text
+Hello
+6
+```
+
+A constant can be declared at the top level (then it is global, like any top-level variable), inside a function, or with `global const` inside a function. Its value can be any expression of the right type, also one only known while the program runs, like `const int SIZE = compute();`.
+
+Changing a constant is a compile error, with `=`, a compound assignment such as `+=`, or `++` and `--`:
+
+```java
+const int MAX = 10;
+MAX = 20;
+```
+
+```text
+error: cannot assign to `MAX`, because it is a constant
+ --> prog.gx:2:1
+  |
+2 | MAX = 20;
+  | ^^^ a constant cannot change
+  |
+note: `MAX` is declared as a constant here
+ --> prog.gx:1:11
+  |
+1 | const int MAX = 10;
+  |           ---
+  |
+help: if `MAX` needs to change, declare it without `const`
+```
+
+A constant without a value is an error too:
+
+```java
+const int LIMIT;
+```
+
+```text
+error: the constant `LIMIT` needs a value
+ --> prog.gx:1:11
+  |
+1 | const int LIMIT;
+  |           ^^^^^ no value given
+  |
+help: a constant gets its value once, where it is declared: `const int LIMIT = ...;`
+```
+
+When a constant's value is written directly (a number, string, char or `true`/`false`), the compiler puts that value straight into the code that uses it, so a constant costs nothing at run time.
+
 ## Names
 
 A variable must be declared before it is used. Each name can be declared once in the same scope. The rules for where a name is visible are on the [Globals and scope](globals-and-scope.md) page.
@@ -201,6 +261,6 @@ error: cannot find variable `y` in this scope
 help: to create a new variable, give it a type: `int y = 5;`
 ```
 
-Names cannot be keywords such as `int`, `if`, `print` or `println`.
+Names cannot be keywords such as `int`, `char`, `const`, `if`, `break`, `class`, `this`, `null`, `print` or `println`.
 
 Next: [Operators](operators.md)

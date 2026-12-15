@@ -1,6 +1,6 @@
 # Gexo documentation
 
-Official documentation for the Gexo programming language, version `0.0.1` (alpha).
+Official documentation for the Gexo programming language, version `0.0.15` (alpha).
 
 Gexo is a statically typed hobby language with a simple, readable syntax. Programs are compiled to bytecode and run on the Gexo Virtual Machine (GVM). The compiler is written in Python and the GVM in Rust. The GVM runs programs as machine code (a JIT), so number-heavy programs are about as fast as Java and C.
 
@@ -36,13 +36,19 @@ One page per topic. Each page is short and has examples with real output.
 
 | Page | Topic |
 |---|---|
-| [Types and values](reference/types-and-values.md) | `int`, `float`, `string`, `bool`, literals, defaults |
+| [Types and values](reference/types-and-values.md) | `int`, `float`, `string`, `bool`, `char`, literals, defaults |
 | [Variables](reference/variables.md) | declaring, assigning, `+=`, `++` |
 | [Operators](reference/operators.md) | arithmetic, comparison, logical, precedence |
-| [Control flow](reference/control-flow.md) | `if`, `else`, `while`, `for` |
+| [Control flow](reference/control-flow.md) | `if`, `else`, `while`, `for`, `break`, `continue` |
 | [Functions](reference/functions.md) | parameters, return types, recursion, `void` |
+| [Arrays](reference/arrays.md) | `int[]`, `[1, 2]`, `new int[n]`, `xs[i]`, `len`, `push`, `pop`, for-each |
+| [Classes](reference/classes.md) | `class`, fields, constructor, methods, `this`, `new`, `null`, printing objects |
 | [Globals and scope](reference/globals-and-scope.md) | blocks, shadowing, `global` |
 | [Printing](reference/printing.md) | `print` and `println` |
+| [Modules](reference/modules.md) | `import utils;`, `utils.add(1, 2)`, your own files |
+| [Standard library](reference/stdlib.md) | `math`, `strings`, `files`, `io` |
+| [Python imports](reference/python-imports.md) | `import py.math;`, `import py.numpy as np;`, the `py` type, `gexo pip install` |
+| [C libraries](reference/c-imports.md) | `import c.sqlite3;`, `import c.m;`, `extern "lib" ...`, `c.ptr` |
 | [Comments](reference/comments.md) | `//` and `/* */` |
 | [Errors](reference/errors.md) | syntax, semantic and runtime errors |
 

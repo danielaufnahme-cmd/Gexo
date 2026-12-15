@@ -2,7 +2,9 @@
 
 This document defines the bytecode format used by the Gexo compiler (codegen)
 and executed by the Gexo Virtual Machine (GVM). It is the contract between
-`compiler/codegen.py` and the GVM (`gvm/src/lib.rs`). This is **bytecode version 5**.
+`compiler/codegen.py` and the GVM (`gvm/src/lib.rs`). This is **bytecode version 7**
+(version 6 added `char`, modules and the standard library, and arrays;
+version 7 added the Python instructions, `PY_*`, and the `"python"` section, and C functions: `C_CALL` and `"c_functions"`).
 
 ## 1. Basic model
 
@@ -28,8 +30,9 @@ and executed by the Gexo Virtual Machine (GVM). It is the contract between
 ```json
 {
   "format": "gxb",
-  "version": 5,
+  "version": 7,
   "source": "prog.gx",
+  "classes": {"Point": {"fields": [["x", "int"], ["y", "int"]]}},
   "functions": {
     "<main>":    {"params": [], "locals": ["x"], "globals": 1, "registers": 2, "code": [...], "lines": [...]},
     "factorial": {"params": ["n"], "locals": ["n"], "registers": 2, "code": [...], "lines": [...]}
@@ -48,9 +51,15 @@ and executed by the Gexo Virtual Machine (GVM). It is the contract between
 - `lines` (optional): the line table, see 1.1.
 - `source` (optional, top level): the `.gx` file the bytecode was built
   from, as it was given to `gexo`. Runtime errors name it.
+- `classes` (optional, top level): the program's classes, see
+  [Objects](#objects).
+- `python` (optional, top level): the Python the program's `py.` imports
+  use, see [Python](#python).
+- `c_functions` (optional, top level): the C functions the program calls,
+  see [C functions](#c-functions).
 - Top-level statements compile into `<main>`. `<main>` always ends with `HALT`.
-- A file with another `version` is refused: `'x.gxb' has bytecode version 4,
-  but this GVM runs version 5; build it again`.
+- A file with another `version` is refused: `'x.gxb' has bytecode version 5,
+  but this GVM runs version 7; build it again`.
 
 ### 1.1 The line table
 
@@ -73,6 +82,12 @@ Every instruction that can fail while running (int maths, `/` and `%`,
   - `"inlined": [["function", line, column, length], ...]`: the optimizer
     copied this instruction in from a called function (4.10); these are the
     calls it went through, innermost first, with the function the call is in.
+    A call in an imported module's file has a fifth item, that file
+    (`["function", line, column, length, "lib/utils.gx"]`).
+  - `"file": "lib/utils.gx"`: the instruction comes from an imported module
+    (`import lib.utils;`), so `line` and `column` are in that file. Standard
+    library files are named `<std>/math.gx`. Without `"file"`: the main
+    file, the document's `"source"`.
 
 The table survives the optimizer: an instruction that is changed or moved
 keeps its entry. Entries past the end of `code` are ignored.
@@ -152,6 +167,18 @@ When `d` and `a` are the same register (`s += "x"`), the GVM adds to the end of
 the string in place if nothing else uses that string. That makes building a
 string in a loop fast.
 
+### Chars
+
+A `char` is an int in a register: its Unicode code point. `'a'` is
+`LOAD_CONST [d, 97]`, `int(c)` is just the same register, and chars compare
+with the int instructions (`LT_INT`, `JUMP_IF_EQ_INT_K`, ...). Two
+instructions are only for chars:
+
+| Name | Arg | Meaning |
+|---|---|---|
+| `INT_TO_CHAR` | `[d, s]` | `d = s`, for `char(n)`. Stops with `invalid character code` unless `s` is a Unicode scalar value (0 to 0x10FFFF, not 0xD800 to 0xDFFF). |
+| `CHAR_TO_STRING` | `[d, s]` | `d` = the one-character string of the char `s`. Used to print a char and to join it to a string (`"a" + c`). Stops with `invalid character code` for a bad code (only hand-written bytecode can have one). |
+
 ### Comparison and logic
 
 All of these write a bool into `d`. There is no `GT` or `GE`: `a > b` is
@@ -187,8 +214,182 @@ further: `Invalid jump target`.
 |---|---|---|
 | `CALL` | `[name, first, argc, d]` | Call `name`. Its `argc` arguments are already in registers `first`, `first+1`, ... Those registers become the called function's `r0`, `r1`, ... (no copying). The result goes into `d`; `d` is `null` to throw it away or for a `void` function. |
 | `RETURN` | `s` or `null` | End the function and hand `s` to the caller. `null`: return nothing (`void`). |
+| `BUILTIN` | `[name, first, argc, d]` | Call the standard library function `name` (like `"strings.upper"`) that the GVM provides. Arguments in registers `first ..`, like `CALL`; the result goes into `d` (`null` to throw it away; must be `null` for a function that returns nothing). The names, argument and result types are listed in `gvm/src/builtins.rs`; the loader refuses an unknown name or a wrong argument count, and `verify` checks the argument types. |
 
 A call more than 1000 frames deep stops with `maximum call depth exceeded`.
+
+`BUILTIN` comes from a `builtin` declaration in a standard library file
+(`std/*.gx`, see [the standard library](../reference/stdlib.md)): user
+programs cannot declare their own.
+
+### C functions
+
+| Name | Arg | Meaning |
+|---|---|---|
+| `C_CALL` | `[name, first, argc, d]` | Call the C function `name` from the `"c_functions"` table, with arguments in registers `first ..` and the result in `d`, exactly like `BUILTIN`. |
+
+The table names each C function the program calls (`import c.NAME;` and
+`extern`, see [C libraries](../reference/c-imports.md)):
+
+```json
+"c_functions": {
+  "c.m.cos": {"symbol": "cos", "library": "m", "params": ["f64"], "result": "f64"},
+  "c.sqlite3.sqlite3_open": {"symbol": "sqlite3_open", "library": "sqlite3",
+                             "files": ["libsqlite3.so.0"], "params": ["str", "ptr"], "result": "i32"}
+}
+```
+
+- `symbol`: the C name; `library`: the library's short name; `files`
+  (optional): the library files the compiler found, tried first. The GVM
+  then tries the usual names for the system (`libNAME.so`,
+  `libNAME.dylib`, `NAME.dll`, ...); `c` and `m` are always found.
+- `params` (at most 8) and `result` are C kinds: `i8 u8 i16 u16 i32 u32 i64
+  u64 long ulong` (Gexo `int`; `long` is 32 bits on Windows), `f32 f64`
+  (`float`), `bool`, `str` (a `string`: a NUL-terminated copy as a
+  parameter, a copied `char *` as a result, `NULL` gives `""`), `ptr` (an
+  address in an int register; `c.ptr` in Gexo) and `void` (results only).
+- The library is loaded and the symbol looked up at the first call of the
+  function, with `dlopen`/`dlsym` (`LoadLibrary`/`GetProcAddress` on
+  Windows), in the interpreters, the JIT and native executables alike. A
+  missing library or symbol is a runtime error at that call.
+- An int argument that does not fit its C kind, a `u64` result above the
+  int range and a string with `'\0'` are runtime errors.
+- The loader refuses an unknown kind, a `void` parameter, more than 8
+  parameters, and a `C_CALL` with an unknown name or the wrong argument
+  count; `verify` checks the argument types like for `BUILTIN`.
+- Calling is done without libffi: the interpreters call the address through
+  a fixed register signature of the platform's C calling convention, the
+  JIT and native code with the exact signature.
+
+### Arrays
+
+A register can hold a reference to an array on the GVM's heap. Copying the
+register (`MOVE`, a call argument, `RETURN`, a global) shares the array.
+`elemtype` is the element type as Gexo writes it: `"int"`, `"float"`,
+`"bool"`, `"string"`, or an array type such as `"int[]"` or `"string[][]"`.
+A Gexo `char[]` is an `"int"` array here (a char is its code point); the
+compiler prints it as `['a', 'b']` itself, with `CHAR_TO_STRING` and
+`CONCAT`.
+
+| Name | Arg | Meaning |
+|---|---|---|
+| `ARR_NEW` | `[d, "elemtype", n]` | `d` = a new array of `n` zero values (`0`, `0.0`, `false`, `""`; for an array type, a new empty array each). Fails if `n` is negative or above 2^28. |
+| `ARR_LIT` | `[d, "elemtype", first, count]` | `d` = a new array of registers `first` .. `first+count-1`. `count` 0 makes an empty array (also the default value of an array variable). |
+| `ARR_GET_INT`, `ARR_GET_FLOAT`, `ARR_GET_BOOL`, `ARR_GET_STR`, `ARR_GET_ARR` | `[d, a, i]` | `d = a[i]`. The suffix is the element type. |
+| `ARR_SET` | `[a, i, s]` | `a[i] = s` |
+| `ARR_LEN` | `[d, a]` | `d = len(a)` (an int). |
+| `ARR_PUSH` | `[a, s]` | Add `s` at the end of `a`. |
+| `ARR_POP_INT`, `ARR_POP_FLOAT`, `ARR_POP_BOOL`, `ARR_POP_STR`, `ARR_POP_ARR` | `[d, a]` | Remove the last element of `a` into `d`. |
+
+Runtime errors: `index 5 is out of bounds for length 3` (a negative index
+too), `pop() on an empty array`, `negative array size -2`, `array size N is
+too big (at most 268435456)`. The verifier checks that `a` is an array and
+`i` and `n` are ints; it does not track element types. Every engine checks at
+run time that a value read or written has the array's element type (only
+hand-written bytecode can get that wrong): `array element type mismatch in
+ARR_SET`.
+
+`EQ` and `NE` also compare two arrays: equal means the same array. `PRINT`
+and `PRINTLN` print arrays as `[1, 2]`, strings inside in double quotes:
+`["a", "b"]`. An array inside itself (only possible in hand-written
+bytecode) prints as `[...]`.
+
+Arrays are freed by a tracing garbage collector (mark and sweep), so arrays
+that refer to each other in a circle are freed too. See
+[How it works](../how-it-works.md#arrays-and-the-garbage-collector).
+
+### Objects
+
+A register can also hold a reference to an object (an instance of a class)
+or `null`. Objects live on the same heap as arrays, are shared the same way
+when a register is copied, and are freed by the same collector.
+
+The top-level `"classes"` table lists every class with its fields in order:
+`{"Point": {"fields": [["x", "int"], ["next", "Point"], ["tags", "string[]"]]}}`.
+A field's type is written as in Gexo: `"int"`, `"char"`, `"float"`, `"bool"`,
+`"string"`, a class name, or an array of any of these. A class of a module
+has the module's prefix (`"lib.shapes.Circle"`); it prints with the last
+part only. A class name can also be an array element type (`ARR_NEW [d,
+"Point", n]` makes `n` nulls; `ARR_LIT [d, "Point", ...]`).
+
+| Name | Arg | Meaning |
+|---|---|---|
+| `OBJ_NEW` | `[d, "Class"]` | `d` = a new object with every field at its zero value: `0`, `0.0`, `false`, `""`, and `null` for a class or array field. |
+| `OBJ_NULL` | `[d]` | `d` = `null`. |
+| `OBJ_GET_INT`, `OBJ_GET_FLOAT`, `OBJ_GET_BOOL`, `OBJ_GET_STR`, `OBJ_GET_REF` | `[d, o, "Class", field]` | `d = o.field`, `field` the field's index in the class. The suffix must be the field's type (`REF` for a class or array field; `INT` for `char`). |
+| `OBJ_SET` | `[o, "Class", field, s]` | `o.field = s` |
+| `OBJ_CHECK` | `[o, "Class"]` | Nothing, but fails like `OBJ_GET_*` unless `o` is an object of `Class` (before a method call). |
+
+Every engine checks that `o` is an object of the named class; if not, the
+program stops with `null object` (when it is `null`) or `object type mismatch
+in OBJ_GET_INT` (an array or another class: only hand-written bytecode). The
+loader refuses an unknown class, a field index out of range or a wrong
+`OBJ_GET_*` suffix. For the verifier, an object is the same type as an array
+(a reference).
+
+The compiler turns a method into a function named `Class.method` whose first
+parameter (`r0`) is the object (`this`); `p.sum()` is `OBJ_CHECK [r, "Point"]`
+then `CALL ["Point.sum", r, 1, d]`. The constructor is the function
+`Class.new`: it sets the field initializers and array fields, runs the body
+and returns `this` (`RETURN 0`). `new Point(1, 2)` is `OBJ_NEW` then a `CALL`
+of `Point.new`; a class with no constructor and nothing to set up has no
+`Class.new`, and `new` is only `OBJ_NEW`.
+
+`EQ` and `NE` compare two objects (or `null`): equal means the same object.
+`PRINT` and `PRINTLN` print an object as `Point{x: 1, next: null}`: the
+class's name and every field, strings in double quotes, chars (fields of type
+`char`) in single quotes; an object inside itself prints as `Point{...}`.
+
+### Python
+
+`import py.math;` (docs/reference/python-imports.md) compiles to these. A
+register can hold a reference to a Python object (a `py` value); Python's
+`None` is `null`. A `py` value lives on the heap like an array, holds one
+reference to its object, and gives it back to Python when the collector
+frees it. For the verifier it is a reference, like an array.
+
+Types are written as in Gexo: `"int"`, `"float"`, `"bool"`, `"char"`,
+`"string"`, `"py"`, and arrays of them (`"int[]"`, `"py[][]"`). An argument
+is `[register, "type"]`: the GVM turns it into a Python value (an array into
+a new list, `null` into `None`). The result type `rt` is `"py"`, or `"int"`,
+`"float"`, `"bool"` or `"string"` to turn the result into a Gexo value at
+once (with Python's `int()`, `float()`, `bool()`, `str()`). `d` gets the
+result; in `PY_CALL` and `PY_CALL_METHOD` it may be `null` (the result is
+thrown away). Every one of them can fail with `Python error: Type: message`
+(a Python exception) or `Python is not available: ...`.
+
+| Name | Arg | Meaning |
+|---|---|---|
+| `PY_IMPORT` | `[d, "math"]` | `d` = the module (`import math`; `"os.path"` works too). |
+| `PY_GETATTR` | `[d, o, "name", rt]` | `d = o.name` |
+| `PY_CALL` | `[d, f, [[r, "int"], ...], rt]` | `d = f(r, ...)` |
+| `PY_CALL_METHOD` | `[d, o, "name", [[r, "int"], ...], rt]` | `d = o.name(r, ...)` |
+| `PY_GETITEM` | `[d, o, [k, "type"], rt]` | `d = o[k]` |
+| `PY_FROM` | `[d, [s, "type"]]` | `d` = the Python value of `s` (`py(x)`). |
+| `PY_TO` | `[d, s, rt]` | `d` = `s` (a `py` value) as a Gexo `rt` (`int(p)`). |
+| `PY_LIST` | `[d, o]` | `d = list(o)` (before a for-each loop). |
+| `PY_LEN` | `[d, o]` | `d = len(o)` (an int). |
+| `PY_EQ` | `[d, a, b]` | `d = bool(a == b)` (both `py`). |
+
+`float r = math.sqrt(x);` is one instruction:
+`PY_CALL_METHOD [r, math, "sqrt", [[x, "float"]], "float"]`. A for-each loop
+over a `py` value is `PY_LIST`, then `PY_GETITEM [x, list, [i, "int"], rt]`
+and `PY_LEN` in the usual loop shape. `p == null` is `EQ` (is it `None`).
+
+The top-level `"python"` section says which Python to load:
+
+```json
+"python": {"lib": "/usr/lib/libpython3.13.so.1.0", "home": "/usr", "version": "3.13",
+           "executable": "/usr/bin/python3", "path": ["/home/me/prog", "/usr/lib/python313.zip", "..."],
+           "site": []}
+```
+
+`lib` is the shared library, `home` Python's `sys.base_prefix`, `path` its
+`sys.path` (the program's folder first), `site` folders whose `.pth` files
+are read (a virtual environment). The GVM opens `lib` (or `GEXO_PYTHON_LIB`,
+or the usual file name for `version`) at the first Python instruction, so a
+program without `PY_*` instructions never loads Python. The compiler writes
+the section only for programs with Python imports.
 
 ### Output and stop
 
@@ -350,6 +551,9 @@ f(n):
     4: (RETURN)
 ```
 
+`break` is a `JUMP` past the loop, `continue` a `JUMP` to the test (see
+3.10 for `for` loops).
+
 ### 3.10 For
 
 A counting loop (`i++` or `i--` tested against a constant or a variable) ends
@@ -374,6 +578,31 @@ f(n):
     7: (ADD_INT_K, [2, 2, 3])             # j += 3
     8: (JUMP_IF_LT_INT_K, [2, 10, 6])
     9: (RETURN)
+```
+
+In a `for` loop, `continue` jumps to the update (here the counting
+instruction, which does the update and the test), and `break` past the loop:
+
+```java
+void f(int n) {
+    for (int i = 0; i < n; i++) {
+        if (i == 3) { continue; }
+        if (i == 7) { break; }
+        println(i);
+    }
+}
+```
+```
+f(n):
+  registers: 2 (r0=n, r1=i)
+    0: (LOAD_CONST, [1, 0])
+    1: (JUMP_IF_LE_INT_K, [0, 0, 7])      # n <= 0: skip the loop
+    2: (JUMP_IF_EQ_INT_K, [1, 3, 6])      # continue: to the update
+    3: (JUMP_IF_NE_INT_K, [1, 7, 5])
+    4: (RETURN)                           # break (the optimizer put the end here)
+    5: (PRINTLN, 1)
+    6: (INC_JUMP_IF_LT_INT, [1, 0, 2])    # i++; if i < n go to the body
+    7: (RETURN)
 ```
 
 ### 3.11 FunctionDef
@@ -515,7 +744,8 @@ the interpreter, with the same messages, after the same output.
 
 Before running, the GVM checks every instruction: register numbers below
 `registers`, jump targets inside the code, `CALL` names an existing function
-with the right number of arguments, `GET_GLOBAL`/`SET_GLOBAL` name a global.
+with the right number of arguments, `GET_GLOBAL`/`SET_GLOBAL` name a global,
+`OBJ_*` name a class of the `"classes"` table and a field it has.
 A bad instruction becomes one that stops the program with a `Runtime error`
 when it is reached (`Invalid register`, `Invalid jump target`,
 `Unknown function 'x'`, `Function 'f' expected 1 argument(s), got 2`,

@@ -323,4 +323,4 @@ help: move `inner` out of `outer`, to the top level of the file
 
 Statements outside any function run in order, from top to bottom. That is where a Gexo program starts. See [Globals and scope](globals-and-scope.md).
 
-Next: [Globals and scope](globals-and-scope.md)
+Next: [Arrays](arrays.md)

@@ -9,6 +9,7 @@ gexo run <file.gxb>
 gexo update [--beta | --alpha | --newest]
 gexo get <version>
 gexo get --list
+gexo pip install <package>
 gexo version
 gexo help
 ```
@@ -116,7 +117,11 @@ Built add
 5
 ```
 
-The executable runs on its own: it needs neither Python nor the GVM, only the system's C library. It prints what `gexo run` prints. A runtime error is shown as one line with its place, because the executable has no source text: `Runtime error: division by zero at add.gx:3:13`, and the exit code is 1. The GVM compiles the program to machine code and links it with the system's C linker (`cc`, `clang` or `gcc`; on Windows the Visual Studio linker `link.exe`), the same one Rust uses. `GEXO_LINKER=/path/to/linker` picks another one. Without a linker it says what to install; see [Getting started](getting-started.md#build-it). An existing file with the executable's name is overwritten.
+The executable runs on its own: it needs neither Python nor the GVM, only the system's C library. (A program with `import py.x;` loads the Python that built it while it runs, see [Python imports](reference/python-imports.md); one with `import c.NAME;` loads that C library, see [C libraries](reference/c-imports.md).) It prints what `gexo run` prints. A runtime error is shown as one line with its place, because the executable has no source text: `Runtime error: division by zero at add.gx:3:13`, and the exit code is 1. The GVM compiles the program to machine code and links it with the system's C linker (`cc`, `clang` or `gcc`; on Windows the Visual Studio linker `link.exe`), the same one Rust uses. `GEXO_LINKER=/path/to/linker` picks another one. Without a linker it says what to install; see [Getting started](getting-started.md#build-it). An existing file with the executable's name is overwritten.
+
+## pip
+
+`gexo pip install <package>` installs a Python package for `import py.<module>;` ([Python imports](reference/python-imports.md)). It runs `python -m pip install <package>` with the Python that runs `gexo`, which is the Python Gexo programs use, so the package is where the compiler looks. Any pip command works the same way: `gexo pip list`, `gexo pip uninstall numpy`, `gexo pip install --upgrade numpy`. The exit code is pip's.
 
 ## Help, version and update
 
@@ -133,13 +138,13 @@ The executable runs on its own: it needs neither Python nor the GVM, only the sy
 
 ```text
 $ gexo version
-Gexo 0.0.1 (alpha)
+Gexo 0.0.15 (alpha)
 tag:     none (development code, not a published version)
 commit:  d2e75b4
 folder:  /home/you/Gexo
 ```
 
-On a published version the tag line shows the tag, for example `tag:     v0.0.1`.
+On a published version the tag line shows the tag, for example `tag:     v0.0.15`.
 
 ### Versions
 
@@ -180,7 +185,7 @@ If no version of the wanted kind exists yet, `update` says so, changes nothing a
 | `GEXO: file 'x' not found` | the file does not exist |
 | `GEXO: no file to compile given` | no arguments. Prints the help text and exits with 1. |
 | `Runtime error: 'x' is not a valid .gxb file` | the file is not Gexo bytecode |
-| `Runtime error: 'x' has bytecode version N, but this GVM runs version 5; build it again` | the file was built by a different version |
+| `Runtime error: 'x' has bytecode version N, but this GVM runs version 7; build it again` | the file was built by a different version |
 | `GEXO: no C linker found ...` | `build --native` needs a C linker. The message says what to install. |
 
 If you pass a file name that does not end in `.gxb`, it is read as source code. A file named `b1.txt` that does not exist gives `file 'b1.txt' not found`.

@@ -162,7 +162,7 @@ println(i);
 
 ## break and continue
 
-`break;` leaves a loop at once. `continue;` skips the rest of the body and goes on with the next round. Both work in `while` and `for` loops.
+`break;` leaves a loop at once. `continue;` skips the rest of the body and goes on with the next round. Both work in `while` and `for` loops, and in for-each loops over arrays (`for (int x : xs)`), where `continue` goes on with the next element.
 
 ```java
 int n = 0;

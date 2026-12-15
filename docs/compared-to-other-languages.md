@@ -16,7 +16,7 @@ Gexo aims for **readability** with **Java's and C++'s structure**: fixed types, 
 | Where code starts | top of the file | top of the file | `main` method in a class | `main` function |
 | Memory | automatic | automatic (garbage collector) | automatic (garbage collector) | manual / RAII |
 | Truthiness (`if (5)`) | no, must be `bool` | yes | no, must be `boolean` | yes |
-| Classes | not yet | yes | yes, everything is in a class | yes |
+| Classes | yes, without inheritance yet | yes | yes, everything is in a class | yes |
 | File ending | `.gx` | `.py` | `.java` | `.cpp` |
 
 ## How they run
@@ -326,6 +326,40 @@ println(counter);
 
 Like Java, a block in a Gexo function cannot declare a name that an outer block already uses. See [Globals and scope](reference/globals-and-scope.md).
 
+## Classes
+
+Gexo:
+
+```java
+class Point {
+    int x;
+    int y;
+    Point(int x, int y) { this.x = x; this.y = y; }
+    int sum() { return x + y; }
+}
+Point p = new Point(1, 2);
+println(p.sum());
+println(p);
+```
+
+```text
+3
+Point{x: 1, y: 2}
+```
+
+Python:
+
+```python
+class Point:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+    def sum(self):
+        return self.x + self.y
+```
+
+A Gexo class reads like a Java class: the fields are declared with their types, the constructor has the class's name, and inside a method a field can be used by its bare name (`x`) or through `this` (`this.x`), where Python always needs `self.`. There is no `public`, `private` or `static`, and no inheritance yet. Objects are references, as in Java and Python: `==` asks whether two variables refer to the same object, and a class-typed variable can be `null` (Python's `None`). Unlike Java, `println(p)` shows the fields (`Point{x: 1, y: 2}`) without writing a `toString` method. C++ objects are values by default; a Gexo object is always shared, like a C++ pointer, but the garbage collector frees it. See [Classes](reference/classes.md).
+
 ## Big numbers
 
 ```java
@@ -362,7 +396,7 @@ What this means:
 - **Python** is 13 to 68 times slower than Gexo's machine code on these benchmarks.
 - A **native executable** (`gexo build --native`) is as fast as the JIT. It saves the compile step at start-up and runs without Gexo installed.
 
-These are three small number-crunching programs. Real programs also spend time on strings, memory and input and output, and Gexo has no arrays, classes or standard library yet, so do not read this as "Gexo is as fast as C" in general. To measure yourself:
+These are three small number-crunching programs. Real programs also spend time on strings, memory and input and output, and Gexo has only a small standard library, so do not read this as "Gexo is as fast as C" in general. To measure yourself:
 
 ```sh
 taskset -c 22 python gvm/bench/run.py --mode jit       # machine code
@@ -373,6 +407,6 @@ taskset -c 22 python gvm/bench/run.py --mode interp --python   # interpreter and
 
 ## What Gexo does not have yet
 
-Compared to the other three, Gexo 0.0.1 (alpha) has no classes, arrays, imports, standard library, `const` or `char`. See [Roadmap and limits](roadmap-and-limits.md).
+Compared to the other three, Gexo 0.0.15 (alpha) has no Python imports yet, and its classes have no inheritance, interfaces, static members, access modifiers or generics. It does have classes and objects, arrays, modules, a small standard library, `const`, `char`, `break` and `continue`. See [Roadmap and limits](roadmap-and-limits.md).
 
 Next: [Command line](cli.md)

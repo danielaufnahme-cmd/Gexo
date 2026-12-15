@@ -141,7 +141,22 @@ Timing of the interpreter (`GVM_MODE=interp taskset -c 22 python gvm/bench/run.p
 
 "Now": registers are untagged 8-byte words in the fast loop, calls save less, and the compiler folds constants and inlines small functions (`calls` has no calls left at all). So the interpreter is now 5 to 19 times faster than the first Rust GVM, 3 to 13 times faster than the same program written in Python, and a few hundred times faster than the very first GVM, which was written in Python.
 
-Values are numbers, booleans and strings, and Rust frees a string as soon as nothing uses it, so Gexo needs no garbage collector yet.
+Numbers and booleans live in the registers. Strings are reference counted: a string is freed as soon as nothing uses it. Arrays and objects live on a heap and are freed by a garbage collector (below).
+
+### Arrays and the garbage collector
+
+An array register holds a reference to an array; copying the register shares the array. All engines use the same kind of collector: a tracing **mark and sweep** collector, chosen over reference counting because objects make cycles (a node that points back at its list), which reference counting never frees. The collector does not move arrays.
+
+- **When.** Only at the start of an instruction that makes or grows an array (`ARR_NEW`, `ARR_LIT`, `ARR_PUSH`), and only once the arrays made since the last collection add up to more than the live arrays after it (at least 4 MB). So the memory in use stays within about twice what the program really keeps, and a loop that makes a throw-away array every round does not grow.
+- **Roots** (where the collector starts looking) differ per engine:
+  - The checked interpreter keeps arrays as handles (indexes into a table of arrays) inside tagged values; the roots are all registers of all running functions.
+  - The fast interpreter has untagged registers. The verifier knows which registers can ever hold an array in each function; those registers of every running function's window are the roots. A register that holds an int now but an array at another point is scanned too: a number that happens to be a valid handle only keeps an array alive a little longer (a *conservative* root), and anything else is ignored.
+  - Compiled code (the JIT and native executables) uses a **shadow stack**. A function whose registers can hold arrays reserves a small frame on the machine stack (a link to the caller's frame and one slot per array register) and links it in on entry and out on return. Every time the machine code writes an array register, it also stores the pointer into the register's slot. The globals' array slots are roots too. The collector walks the frames from the innermost one, so it sees every array that a running function may still use, without scanning the machine stack.
+- **Marking** follows arrays inside arrays, and the object and array fields of objects, with an explicit work list (no recursion), so deep nesting cannot overflow the stack. Sweeping frees every unmarked array and object; the strings in a `string[]` or in an object's `string` fields are released with it.
+- **Objects** are heap values like arrays: one 8-byte slot per field, plus a pointer to (or, in the interpreters, the index of) the object's class. `null` is one shared value that is never freed (slot 0 in the interpreters, a static object in compiled code). Reading or writing a field in machine code is inline: one compare of the object's class pointer with the expected class (which also catches `null`), then a load or store. Only `new` and printing call the runtime. A method is a function whose first parameter is the object.
+- **Elements** are 8-byte words (ints, floats, bools, references); a `string[]` holds string references. Reading or writing an element in machine code is inline: a check of the element type, an unsigned bounds check (so a negative index fails too) and a load or store. Only allocation, `push`, `pop` and printing call the runtime.
+
+`GVM_GC_STATS=1 gvm prog.gxb` prints the number of collections and the most bytes of arrays and objects alive at once to stderr.
 
 ### Machine code (JIT)
 
@@ -166,6 +181,8 @@ Timing, whole process (start-up included), AMD Ryzen 9 7900X, one pinned core (`
 | `strings`: 10 million `s += "ab"` | 0.053 s | 0.038 s | 0.066 s | 0.201 s | | |
 | `calls`: 10 million small calls | 0.006 s | 0.006 s | 0.038 s | 0.386 s | | |
 | `globals`: 20 million rounds in top-level code | 0.020 s | 0.020 s | 0.119 s | 1.555 s | | |
+| `arrays`: a sieve to 5 million, 5 million `push`/`pop`, 2 million small arrays | 0.175 s | | 0.270 s | 0.922 s | | |
+| `objects`: 20 million method calls on vectors, 20 binary trees of 20000 keys, 6 million objects in cycles | 0.32 s | | 0.90 s | 3.2 s | | |
 
 So machine code is 4 to 6 times faster than the interpreter on number-heavy code and 13 to 68 times faster than Python. On loops and float maths it is within about 15% of C. The rest of that gap is the overflow check after each int operation, which C does not do. `fib` is 4 times slower than C because C turns the recursion partly into a loop, but still faster than Java. Strings gain less: most of their time is spent copying bytes and allocating memory, which the runtime does the same way as the interpreter.
 
@@ -180,7 +197,7 @@ Full instruction list, argument formats and translation rules: [Gexo bytecode](l
 ```json
 {
  "format": "gxb",
- "version": 5,
+ "version": 7,
  "functions": {
   "<main>": {
    "params": [],

@@ -24,7 +24,7 @@ Every statement ends with a semicolon.
 
 ## 2. Values and variables
 
-Gexo has four types: `int`, `float`, `string` and `bool`. A variable has a type, a name and a value.
+Gexo has five types: `int`, `float`, `string`, `bool` and `char` (one character, like `'a'`; see [Types and values](reference/types-and-values.md#char)). A variable has a type, a name and a value.
 
 ```java
 int age = 14;
