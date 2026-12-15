@@ -8,7 +8,7 @@ The roadmap may change as the language develops.
 
 Gexo is mainly a backend language: fast, statically typed, and able to use libraries from other languages. A UI library for desktop apps comes later.
 
-Versions: `0.0.x` is alpha, `0.x` is beta and `1.x` and up is release (each number 0 to 99). The current version is `0.0.1` (alpha).
+Versions: `0.0.x` is alpha, `0.x` is beta and `1.x` and up is release (each number 0 to 99). The current version is `0.0.15` (alpha).
 
 ### Done so far
 
@@ -21,19 +21,31 @@ Versions: `0.0.x` is alpha, `0.x` is beta and `1.x` and up is release (each numb
 * [x] Versions, `gexo update`, `gexo get` and the release rules (`0.0.x` alpha, `0.x` beta, `1.x` release)
 * [x] The GVM as a library that builds for WebAssembly
 * [x] Hidden extras: `import gexo.zen;`, `gexo coffee`, `gexo --origin`
-* [ ] Online playground at https://getgexo.dev/playground/ (in progress)
+* [x] Online playground at https://getgexo.dev/playground/
 
 ### Alpha (now, `0.0.x`)
 
 In this order:
 
 * [x] `break` and `continue`
-* [ ] Arrays (with a garbage collector in the GVM for them)
-* [ ] Small standard library: strings, math, files
-* [ ] Gexo modules (`import math;`)
-* [ ] First Python imports (`import py.math;`)
-* [ ] `const` and `char`
-* [ ] Classes / objects
+* [x] Arrays (`int[]`, `new int[n]`, `push`/`pop`/`len`, for-each) with a tracing garbage collector in every GVM engine
+* [x] Small standard library: `math`, `strings`, `files`, `io`
+* [x] Gexo modules (`import math;`, and your own files: `import utils;`)
+* [x] First Python imports (`import py.math;`, `import py.numpy as np;`, `gexo pip install`), see [Python imports plan](#python-imports-plan)
+* [x] C imports (`import c.sqlite3;`): Gexo reads the library's header itself; if it is missing, the error gives the install command
+* [x] `const` and `char`
+* [x] Classes / objects (Java-style: `class`, `new`, `this`, `null`; same garbage collector as arrays)
+
+### Python imports plan
+
+Done in the alpha, as planned below. Still to come: keyword arguments, maths directly on `py` values, and Pyodide in the playground. The GVM stays Rust only; the compiler and tools stay Python.
+
+* `import py.numpy;` loads a real Python module. The GVM embeds CPython (through PyO3) and loads it only when a program has a `py.` import, so programs without one are exactly as fast as before.
+* A new type `py` holds a Python value. `int`, `float`, `bool`, `string` and arrays convert automatically at the boundary; number arrays are shared with NumPy without copying.
+* If the package is missing, the compiler stops with a clear error and the fix: `gexo pip install numpy`. `gexo pip` installs into the Python that Gexo itself uses, so it works right after installing.
+* Works in the JIT and in native executables (they then need Python on the computer). The playground can use Pyodide.
+* Speed: Gexo code keeps full JIT speed; each call into Python costs about 0.1 to 0.5 microseconds plus the time Python needs. Big library calls (NumPy, pandas) run as fast as in Python.
+* Later: read `.pyi` type hints to give Python functions real Gexo types.
 
 ### Beta
 
@@ -42,7 +54,8 @@ In this order:
 * [ ] JSON (`import json;`)
 * [ ] Databases as normal Gexo imports (`import db;`): SQLite first, then Postgres
 * [ ] Package manager: `gexo add <name>`, one `gexo.toml` per project
-* [ ] C imports
+* [ ] MCP server for AI agents (Claude, ChatGPT, Cursor and others): tools to check, run and test Gexo code, look up the docs, and compare a program rewritten into Gexo with the original, so AI can write and translate Gexo code that is proven to work
+* [ ] Release pipeline: tests on Linux, macOS and Windows for every push, and ready-made GVM downloads for every version tag (done, not published yet)
 
 ### Release (1.0)
 
@@ -81,7 +94,7 @@ Three small hidden extras. Each one runs only when someone asks for it on purpos
 * [x] Remove the `and`, `or` and `not` keywords (Gexo uses `&&`, `||`, `!`)
 * [x] Add the `void` keyword
 * [x] Add the `global` keyword
-* [ ] Add the `import` keyword
+* [x] Add the `import` keyword
 * [x] Stop the lexer from reading `examples/hello.gx` when it is imported
 
 ## Phase 2 — Parser
@@ -120,7 +133,8 @@ Three small hidden extras. Each one runs only when someone asks for it on purpos
 * [x] Parse function calls inside expressions (`int x = add(5, 10);`, `println(add(5, 10));`, `return add(5, 10);`)
 * [x] Require commas between function arguments
 * [x] Parse `global` variable declarations (`global int y = 20;`)
-* [ ] Parse imports (`import math;`, `import earnings.json;`, `import py.math;`)
+* [x] Parse imports (`import math;`, `import lib.utils;`)
+* [ ] Parse data-file and Python imports (`import earnings.json;`, `import py.math;`)
 * [x] Improve parser error handling
 * [x] Add EOF handling
 * [x] Report a syntax error instead of crashing when a file ends right after a type
@@ -167,24 +181,24 @@ Three small hidden extras. Each one runs only when someone asks for it on purpos
 * [x] Standalone executables (`gexo build --native`)
 * [x] Runtime errors with file, line, column, help and call stack
 * [x] Design Gexo runtime
-* [ ] Design memory management (strings are freed automatically; a garbage collector comes with arrays and classes)
+* [x] Design memory management (strings are freed automatically; arrays and objects use a tracing mark-and-sweep garbage collector)
 * [x] Implement runtime values
 * [x] Implement execution of expressions
 * [x] Implement execution of statements
 * [x] Implement function execution
-* [ ] Implement standard runtime functionality
-* [ ] Import Gexo modules (`import math;` finds `math.gx`)
+* [x] Implement standard runtime functionality
+* [x] Import Gexo modules (`import math;` finds `math.gx`)
 * [ ] Import data files (`import earnings.json;`)
-* [ ] Import Python modules through the `py` namespace (`import py.math;`)
+* [x] Import Python modules through the `py` namespace (`import py.math;`)
 
 ## Phase 6 — Standard Library
 
-* [ ] Create standard library structure
-* [ ] String utilities
-* [ ] Math utilities
-* [ ] File handling
-* [ ] Input/output
-* [ ] Collections
+* [x] Create standard library structure (`std/*.gx`)
+* [x] String utilities
+* [x] Math utilities
+* [x] File handling
+* [x] Input/output
+* [x] Collections (arrays)
 * [ ] Useful system functionality
 
 ## Phase 7 — Tooling
@@ -193,7 +207,7 @@ Three small hidden extras. Each one runs only when someone asks for it on purpos
 * [x] Versions and updating (`gexo update`, `gexo get`)
 * [ ] Gexo formatter
 * [x] Better error messages (Rust/Elm style, with carets and help)
-* [ ] Online playground (in progress)
+* [x] Online playground
 * [ ] Project/package system
 * [ ] Documentation tooling
 * [ ] Testing framework
@@ -230,10 +244,10 @@ Three small hidden extras. Each one runs only when someone asks for it on purpos
 
 Planned, but intentionally not part of the language yet:
 
-* [ ] `const`
-* [ ] Arrays
-* [ ] `char`
-* [ ] Objects / classes (keyword not chosen yet)
+* [x] `const`
+* [x] Arrays
+* [x] `char`
+* [x] Objects / classes
 * [ ] More data-file formats for imports
 * [ ] Interoperability with languages other than Python
 

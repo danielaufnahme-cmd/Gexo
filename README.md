@@ -16,15 +16,15 @@ The goal of Gexo is to provide a simple, readable syntax while still being suita
 > Why so many commits on Dec 11–12? Gexo has been in development since September 2026 (see the devlog). Much of that work sat
 > locally uncommited so i committed it on that day
 
-Gexo is at version `0.0.1`, channel **alpha** (`gexo version` shows what you have). Versions are `X.Y.Z`, each number 0 to 99: `0.0.x` is alpha, `0.x` is beta, `1.x` and up is release. The version is set in one place, `pyproject.toml`.
+Gexo is at version `0.0.15`, channel **alpha** (`gexo version` shows what you have). Versions are `X.Y.Z`, each number 0 to 99: `0.0.x` is alpha, `0.x` is beta, `1.x` and up is release. The version is set in one place, `pyproject.toml`.
 
-`gexo run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The compiler (lexer, parser, AST, semantic analysis, optimizer, code generator) is written in Python. The GVM is written in Rust: a typed register machine that checks every program before it runs (bytecode version 6, with a load-time verifier). By default it translates the program to machine code with a [Cranelift](https://cranelift.dev) JIT. If that is not possible it falls back to a fast interpreter, then to a fully checked one (`GVM_MODE=jit|interp|fast|checked` picks one by hand). `gexo build --native file.gx` makes a standalone executable.
+`gexo run file.gx` compiles a Gexo program to bytecode and runs it on the Gexo Virtual Machine (GVM). The compiler (lexer, parser, AST, semantic analysis, optimizer, code generator) is written in Python. The GVM is written in Rust: a typed register machine that checks every program before it runs (bytecode version 7, with a load-time verifier). By default it translates the program to machine code with a [Cranelift](https://cranelift.dev) JIT. If that is not possible it falls back to a fast interpreter, then to a fully checked one (`GVM_MODE=jit|interp|fast|checked` picks one by hand). `gexo build --native file.gx` makes a standalone executable.
 
 Errors look like those of Rust and Elm: the source line, a caret under the mistake, and a `help:` line. This is true for compile errors and for runtime errors, which also show the calls that led there.
 
 **Try Gexo in your browser: <https://getgexo.dev/playground/>** (the online playground is still being built, so it may not be online yet).
 
-Not implemented yet: Python imports and self-hosting. They are listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
+Not implemented yet: self-hosting. It is listed under [Language Design](#language-design) and tracked in [`ROADMAP.md`](ROADMAP.md).
 
 This project is not production-ready yet.
 
@@ -32,13 +32,13 @@ This project is not production-ready yet.
 
 The GVM runs programs as machine code, so number-heavy programs run about as fast as Java and C. Whole process, start-up included, best of 7 runs on one pinned core of an AMD Ryzen 9 7900X:
 
-| Benchmark                        | Gexo (JIT, default) | Gexo native exe | Gexo interpreter | Python 3.14 | C (`gcc -O2`) | Java 17 |
-| -------------------------------- | ------------------- | --------------- | ---------------- | ----------- | ------------- | ------- |
-| `fib(32)`, 7 million calls       | 0.013 s             | 0.012 s         | 0.052 s          | 0.168 s     | 0.003 s       | 0.033 s |
-| 50 million loop rounds           | 0.037 s             | 0.030 s         | 0.194 s          | 2.121 s     | 0.035 s       | 0.064 s |
-| 10 million rounds of float maths | 0.015 s             | 0.014 s         | 0.083 s          | 1.016 s     | 0.013 s       | 0.055 s |
+| Benchmark                        | Gexo    | Python 3.14 | C (`gcc -O2`) | Java 17 |
+| -------------------------------- | ------- | ----------- | ------------- | ------- |
+| `fib(32)`, 7 million calls       | 0.013 s | 0.168 s     | 0.003 s       | 0.033 s |
+| 50 million loop rounds           | 0.037 s | 2.121 s     | 0.035 s       | 0.064 s |
+| 10 million rounds of float maths | 0.015 s | 1.016 s     | 0.013 s       | 0.055 s |
 
-The interpreter is the fallback, and it is still 3 to 12 times faster than Python on these programs. `fib` is slower than C because C turns part of the recursion into a loop. More benchmarks and how to measure them: [Gexo compared to Python, Java and C++](docs/compared-to-other-languages.md#speed) and [How it works](docs/how-it-works.md).
+Gexo here is `gexo run` (the JIT). A program built with `gexo build --native` is about as fast; the interpreter, used only when the JIT cannot run, is still 3 to 12 times faster than Python. `fib` is slower than C because C turns part of the recursion into a loop. More benchmarks and how to measure them: [Gexo compared to Python, Java and C++](docs/compared-to-other-languages.md#speed) and [How it works](docs/how-it-works.md).
 
 ## Documentation
 
@@ -72,6 +72,7 @@ What works today:
 - `break` and `continue`, `const` constants and the `char` type (`'a'`)
 - Arrays: `int[] xs = [1, 2, 3];`, `new int[n]`, `xs[i]`, `len(xs)`, `xs.push(v)`, `xs.pop()`, `for (int x : xs)`, arrays of arrays, freed by a garbage collector
 - Classes and objects: `class Point { int x; int y; Point(int x, int y) { ... } int sum() { ... } }`, `new Point(1, 2)`, `p.x`, `p.sum()`, `this`, `null`, objects in arrays, fields, globals, parameters and modules (`new shapes.Circle(1.0)`), linked lists and trees; freed by the same garbage collector (see [Classes](docs/reference/classes.md))
+- Python imports: `import py.math;`, `import py.numpy as np;`, the `py` type, automatic conversions and `gexo pip install numpy`, in every engine and in native executables (see [Python imports](docs/reference/python-imports.md))
 - `print` and `println`
 - Function declarations with an explicit return type (including `void`) and typed parameters
 - `return` with a value, and `return;` in `void` functions
@@ -86,6 +87,7 @@ What works today:
 - Line and column information for tokens
 - Rust/Elm-style compile errors: source line, caret, notes and `help:` suggestions
 - `import math;`, `import utils;` (modules and a standard library), and `import gexo.zen;`
+- C libraries with no glue code: `import c.sqlite3;`, `import c.m;` read the C header and call the library directly, in every engine and in native executables; `extern "m" double cbrt(double x);` declares one yourself (see [C libraries](docs/reference/c-imports.md))
 
 Example:
 
@@ -226,9 +228,10 @@ Gexo will support several kinds of imports. Each import ends with a semicolon.
 import math;            // Gexo module (no .gx extension needed)
 import earnings.json;   // data file
 import py.math;         // Python module, through the py namespace
+import c.sqlite3;       // C library, through the c namespace
 ```
 
-More data formats (and Python libraries such as `py.numpy` or `py.pandas`) may be supported later. How Python code is run from Gexo has not been decided yet.
+Python modules work now: `import py.math;` then `math.sqrt(2.0)`; packages from pip too (`import py.numpy as np;` after `gexo pip install numpy`). Values from Python have the type `py`, and `float r = math.sqrt(2.0);` converts by itself. See [Python imports](docs/reference/python-imports.md). C libraries work too: `import c.m;` then `m.cbrt(27.0)`, read straight from the C header; pointers have the type `c.ptr`. See [C libraries](docs/reference/c-imports.md). Data files (`import earnings.json;`) may be supported later.
 
 - Imports: `import math;` loads a standard module (`math`, `strings`, `files`, `io`), `import utils;` / `import lib.utils;` load your own files, used as `utils.add(1, 2)` (see docs/reference/modules.md and docs/reference/stdlib.md). The hidden `import gexo.zen;` prints the Zen of Gexo, and the `gexo.` name is reserved for official modules.
 
@@ -237,7 +240,7 @@ More data formats (and Python libraries such as `py.numpy` or `py.pandas`) may b
 These are intentionally not part of the language yet:
 
 - Inheritance, interfaces, static members, access modifiers (`public`, `private`), generics, operator overloading and method overloading for classes
-- Interoperability with languages other than Python
+- Interoperability with languages other than Python and C
 
 ## Language Goals
 
@@ -358,6 +361,8 @@ python tests/test_gvm.py
 python tests/test_errors.py
 python tests/test_tools.py
 python tests/test_differential.py
+python tests/test_py_imports.py
+python tests/test_c_imports.py
 uv run --with pytest pytest -q
 ```
 
@@ -392,7 +397,7 @@ A short summary. See [`ROADMAP.md`](ROADMAP.md) for the full roadmap.
 - [x] Functions
 - [x] Function calls
 - [x] `global` variables
-- [x] Imports (modules; Python imports planned)
+- [x] Imports (modules, Python modules and C libraries)
 - [x] Complete parser
 - [x] Abstract Syntax Tree
 - [x] Semantic analysis
