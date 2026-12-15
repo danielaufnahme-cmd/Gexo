@@ -25,7 +25,7 @@ sys.path.insert(0, ROOT)
 
 from gexo import bytecode_document, compile_source, find_gvm  # noqa: E402
 
-BENCHMARKS = ["fib", "loops", "floats", "strings", "calls", "globals"]
+BENCHMARKS = ["fib", "loops", "floats", "strings", "calls", "globals", "arrays", "objects"]
 
 
 def best_time(command, runs, env=None):

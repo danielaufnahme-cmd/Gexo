@@ -1,0 +1,37 @@
+// Python calls: the cost of crossing from Gexo into Python and back.
+// 1,000,000 rounds of each: a call with a float in and a float out
+// (`math.sqrt`, the conversion fused into the call), a call that returns a
+// py value (`math.floor`) turned into an int, and an attribute read.
+// Compare with py_calls.py (the same loops in plain Python).
+import py.math;
+
+float sqrts(int n) {
+    float total = 0.0;
+    for (int i = 0; i < n; i++) {
+        float r = math.sqrt(1.0 * i);
+        total += r;
+    }
+    return total;
+}
+
+int floors(int n) {
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        py f = math.floor(i * 0.5);
+        total += int(f);
+    }
+    return total;
+}
+
+float attributes(int n) {
+    float total = 0.0;
+    for (int i = 0; i < n; i++) {
+        float pi = math.pi;
+        total += pi;
+    }
+    return total;
+}
+
+println(sqrts(1000000));
+println(floors(1000000));
+println(attributes(1000000));

@@ -1,0 +1,38 @@
+// Arrays: a sieve (index reads and writes), a stack (push/pop) and many
+// small short-lived arrays (allocation and the garbage collector).
+int sieve(int n) {
+    bool[] composite = new bool[n + 1];
+    int count = 0;
+    for (int i = 2; i <= n; i++) {
+        if (!composite[i]) {
+            count++;
+            for (int j = i * i; j <= n; j += i) { composite[j] = true; }
+        }
+    }
+    return count;
+}
+
+int stack(int rounds) {
+    int[] s = [];
+    int total = 0;
+    for (int r = 0; r < rounds; r++) {
+        for (int i = 0; i < 1000; i++) { s.push(i * r % 97); }
+        while (len(s) > 0) { total += s.pop(); }
+    }
+    return total;
+}
+
+int small(int rounds) {
+    int total = 0;
+    for (int r = 0; r < rounds; r++) {
+        int[] xs = [r, r + 1, r + 2, r % 7];
+        float[] fs = new float[8];
+        fs[r % 8] = 1.5;
+        total += xs[3] + len(fs);
+    }
+    return total;
+}
+
+println(sieve(5000000));
+println(stack(5000));
+println(small(2000000));

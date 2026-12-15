@@ -1,0 +1,78 @@
+// Objects: method calls and field reads/writes on a few objects (vectors),
+// building and walking a binary tree (recursion through fields), and many
+// short-lived objects in cycles (allocation and the garbage collector).
+class Vec {
+    float x;
+    float y;
+    Vec(float x, float y) { this.x = x; this.y = y; }
+    void add(Vec o) { x += o.x; y += o.y; }
+    float dot(Vec o) { return x * o.x + y * o.y; }
+}
+
+class Tree {
+    Tree left;
+    Tree right;
+    int key;
+    Tree(int key) { this.key = key; }
+    void insert(int k) {
+        if (k < key) {
+            if (left == null) { left = new Tree(k); } else { left.insert(k); }
+        } else {
+            if (right == null) { right = new Tree(k); } else { right.insert(k); }
+        }
+    }
+    int sum() {
+        int s = key;
+        if (left != null) { s += left.sum(); }
+        if (right != null) { s += right.sum(); }
+        return s;
+    }
+}
+
+class Pair {
+    Pair other;
+    int value;
+}
+
+float vectors(int rounds) {
+    Vec a = new Vec(0.0, 0.0);
+    Vec step = new Vec(0.5, 0.25);
+    float total = 0.0;
+    for (int i = 0; i < rounds; i++) {
+        a.add(step);
+        total += a.dot(step);
+        if (a.x > 1000.0) { a.x = 0.0; a.y = 0.0; }
+    }
+    return total;
+}
+
+int trees(int rounds, int size) {
+    int total = 0;
+    for (int r = 0; r < rounds; r++) {
+        Tree t = new Tree(size / 2);
+        int k = r;
+        for (int i = 0; i < size; i++) {
+            k = (k * 1103515245 + 12345) % 2147483648;
+            t.insert(k % size);
+        }
+        total += t.sum() % 1000;
+    }
+    return total;
+}
+
+int pairs(int rounds) {
+    int total = 0;
+    for (int r = 0; r < rounds; r++) {
+        Pair a = new Pair();
+        Pair b = new Pair();
+        a.other = b;
+        b.other = a;
+        a.value = r % 13;
+        total += b.other.value;
+    }
+    return total;
+}
+
+println(vectors(20000000));
+println(trees(20, 20000));
+println(pairs(3000000));
