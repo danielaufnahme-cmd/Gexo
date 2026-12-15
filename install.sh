@@ -4,8 +4,9 @@
 # Run it from the cloned Gexo folder:   ./install.sh
 #
 # What it does:
-#   1. finds Python 3.9 or newer and Rust (cargo)
-#   2. builds the GVM (the virtual machine, written in Rust)
+#   1. finds Python 3.9 or newer
+#   2. gets the GVM (the virtual machine, written in Rust): downloads the ready-made
+#      one for this version, or builds it with Rust (cargo) if there is none
 #   3. makes a private Python environment in ~/.gexo/venv for the compiler
 #   4. installs Gexo into it (editable: `git pull` updates Gexo)
 #   5. puts a `gexo` command in ~/.local/bin and makes sure that folder is on your PATH
@@ -33,16 +34,19 @@ done
 [ -n "$PYTHON" ] || fail "Python 3.9 or newer is needed. Install it from https://www.python.org/downloads/ and run ./install.sh again."
 say "using $("$PYTHON" --version 2>&1)"
 
-# Rust, for the GVM
-CARGO="$(command -v cargo || true)"
-[ -n "$CARGO" ] || { [ -x "$HOME/.cargo/bin/cargo" ] && CARGO="$HOME/.cargo/bin/cargo"; }
-[ -n "$CARGO" ] || fail "Rust is needed to build the GVM. Install it from https://rustup.rs and run ./install.sh again."
-"$CARGO" --version >/dev/null 2>&1 || fail "Rust is installed but has no toolchain yet. Run: rustup default stable"
-
-# 2. build the GVM
-say "building the GVM with $("$CARGO" --version)"
-"$CARGO" build --release --quiet --manifest-path "$GEXO_SRC/gvm/Cargo.toml" ||
-    fail "building the GVM failed (cargo needs an internet connection the first time)."
+# 2. the GVM: a ready-made one from the GitHub Release of this version,
+#    otherwise build it with Rust (cargo)
+if "$PYTHON" -c 'import sys; sys.path.insert(0, sys.argv[1]); import gexo_tools; sys.exit(0 if gexo_tools.download_gvm(sys.argv[1]) else 1)' "$GEXO_SRC"; then
+    say "using the prebuilt GVM"
+else
+    CARGO="$(command -v cargo || true)"
+    [ -n "$CARGO" ] || { [ -x "$HOME/.cargo/bin/cargo" ] && CARGO="$HOME/.cargo/bin/cargo"; }
+    [ -n "$CARGO" ] || fail "Rust is needed to build the GVM. Install it from https://rustup.rs and run ./install.sh again."
+    "$CARGO" --version >/dev/null 2>&1 || fail "Rust is installed but has no toolchain yet. Run: rustup default stable"
+    say "building the GVM with $("$CARGO" --version)"
+    "$CARGO" build --release --quiet --manifest-path "$GEXO_SRC/gvm/Cargo.toml" ||
+        fail "building the GVM failed (cargo needs an internet connection the first time)."
+fi
 
 # 3. private environment
 if ! "$PYTHON" -m venv "$GEXO_HOME/venv" >/dev/null 2>&1; then

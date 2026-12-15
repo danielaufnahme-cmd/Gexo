@@ -1,0 +1,109 @@
+# When you push a version tag (git tag v0.0.2 && git push origin v0.0.2):
+#   1. all tests run on Linux, macOS and Windows
+#   2. the GVM is built for each computer type
+#   3. a GitHub Release is made with the files and a SHA256SUMS checksum list
+# install.sh, install.ps1 and `gexo update` / `gexo get` download these files,
+# so people do not need Rust. Without a matching file they still build with cargo.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+
+permissions:
+  contents: write
+
+jobs:
+  check-tag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tag follows the version rules (vX.Y.Z, each 0-99)
+        run: |
+          echo "${GITHUB_REF_NAME}" | grep -Eq '^v[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}$' ||
+            { echo "::error::${GITHUB_REF_NAME} is not vX.Y.Z with parts 0-99"; exit 1; }
+
+  tests:
+    needs: check-tag
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: tests
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, run: true }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, run: true }
+          - { target: aarch64-apple-darwin, os: macos-14, run: true }
+          - { target: x86_64-apple-darwin, os: macos-14, run: false }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, run: true }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build the GVM
+        run: cargo build --release --locked --manifest-path gvm/Cargo.toml --target ${{ matrix.target }}
+
+      - name: Check that it runs
+        if: matrix.run
+        run: |
+          exe=gvm/target/${{ matrix.target }}/release/gvm
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          GEXO_GVM="$PWD/$exe" python gexo.py run examples/hello.gx
+
+      - name: Package
+        run: |
+          name="gvm-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          dir=gvm/target/${{ matrix.target }}/release
+          mkdir -p dist
+          if [ -f "$dir/gvm.exe" ]; then
+            (cd "$dir" && 7z a -tzip "$GITHUB_WORKSPACE/dist/$name.zip" gvm.exe >/dev/null)
+          else
+            tar -czf "dist/$name.tar.gz" -C "$dir" gvm
+          fi
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum gvm-* > SHA256SUMS && cat SHA256SUMS
+
+      - name: Make the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          major="${version%%.*}"; rest="${version#*.}"; minor="${rest%%.*}"
+          if [ "$major" -ge 1 ]; then channel=release; prerelease=""
+          elif [ "$minor" -ge 1 ]; then channel=beta; prerelease="--prerelease"
+          else channel=alpha; prerelease="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Gexo $version ($channel)" \
+            --notes "Gexo $version ($channel). Install or update with \`gexo update\` (see https://getgexo.dev). The files below are the ready-made GVM for each computer type; the installer picks the right one." \
+            $prerelease

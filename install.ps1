@@ -4,8 +4,9 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 #
 # What it does:
-#   1. finds Python 3.9 or newer and Rust (cargo)
-#   2. builds the GVM (the virtual machine, written in Rust)
+#   1. finds Python 3.9 or newer
+#   2. gets the GVM (the virtual machine, written in Rust): downloads the ready-made
+#      one for this version, or builds it with Rust (cargo) if there is none
 #   3. makes a private Python environment in %USERPROFILE%\.gexo\venv for the compiler
 #   4. installs Gexo into it (editable: `git pull` updates Gexo)
 #   5. puts a `gexo` command in %USERPROFILE%\.gexo\bin and adds that folder to your PATH
@@ -40,22 +41,26 @@ if (-not $exe) {
 }
 Say ("using " + (& $exe @pyArgs --version))
 
-# Rust, for the GVM
-$Cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
-if (-not $Cargo) {
-    $Fallback = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
-    if (Test-Path $Fallback) { $Cargo = $Fallback }
+# 2. the GVM: a ready-made one from the GitHub Release of this version,
+#    otherwise build it with Rust (cargo)
+& $exe @pyArgs -c "import sys; sys.path.insert(0, sys.argv[1]); import gexo_tools; sys.exit(0 if gexo_tools.download_gvm(sys.argv[1]) else 1)" $GexoSrc
+if ($LASTEXITCODE -eq 0) {
+    Say "using the prebuilt GVM"
+} else {
+    $Cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
+    if (-not $Cargo) {
+        $Fallback = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
+        if (Test-Path $Fallback) { $Cargo = $Fallback }
+    }
+    if (-not $Cargo) {
+        Fail "Rust is needed to build the GVM. Install it from https://rustup.rs (accept the Visual Studio build tools it offers) and run this again."
+    }
+    & $Cargo --version *> $null
+    if ($LASTEXITCODE -ne 0) { Fail "Rust is installed but has no toolchain yet. Run: rustup default stable" }
+    Say ("building the GVM with " + (& $Cargo --version))
+    & $Cargo build --release --quiet --manifest-path (Join-Path $GexoSrc "gvm\Cargo.toml")
+    if ($LASTEXITCODE -ne 0) { Fail "building the GVM failed (cargo needs an internet connection the first time)." }
 }
-if (-not $Cargo) {
-    Fail "Rust is needed to build the GVM. Install it from https://rustup.rs (accept the Visual Studio build tools it offers) and run this again."
-}
-& $Cargo --version *> $null
-if ($LASTEXITCODE -ne 0) { Fail "Rust is installed but has no toolchain yet. Run: rustup default stable" }
-
-# 2. build the GVM
-Say ("building the GVM with " + (& $Cargo --version))
-& $Cargo build --release --quiet --manifest-path (Join-Path $GexoSrc "gvm\Cargo.toml")
-if ($LASTEXITCODE -ne 0) { Fail "building the GVM failed (cargo needs an internet connection the first time)." }
 
 # 3. private environment
 & $exe @pyArgs -m venv (Join-Path $GexoHome "venv")
